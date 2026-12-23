@@ -2283,10 +2283,10 @@ export default function App() {
           <VisionDrywallLogo size={34} />
           <div>
             <p className="font-extrabold text-sm tracking-wide leading-tight uppercase">
-              Vision Drywall
+              PROJMAN
             </p>
             <p className="text-[10px] text-neutral-400 tracking-wider uppercase">
-              ProjMan
+              Vision Drywall
             </p>
           </div>
         </div>

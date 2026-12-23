@@ -1009,19 +1009,6 @@ export default function App() {
                     {colTasks.length}
                   </span>
                 </div>
-                <button
-                  onClick={() =>
-                    openNewTask(
-                      status,
-                      filterStage === 'All' ? 'Drywall' : filterStage,
-                      filterArea === 'All' ? '' : filterArea
-                    )
-                  }
-                  className="text-white bg-[#335DFF] hover:bg-[#254CE6] p-1 rounded-lg transition"
-                  title={`Add task in ${status}`}
-                >
-                  <Plus size={16} />
-                </button>
               </div>
 
               <div className="space-y-2.5 flex-1">
@@ -1094,19 +1081,6 @@ export default function App() {
                   })
                 )}
               </div>
-
-              <button
-                onClick={() =>
-                  openNewTask(
-                    status,
-                    filterStage === 'All' ? 'Drywall' : filterStage,
-                    filterArea === 'All' ? '' : filterArea
-                  )
-                }
-                className="mt-3 w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl border border-dashed border-[#335DFF]/50 bg-white hover:bg-[#335DFF] text-[#335DFF] hover:text-white text-xs font-extrabold transition"
-              >
-                <Plus size={15} /> Add task in {status}
-              </button>
             </div>
           );
         })}

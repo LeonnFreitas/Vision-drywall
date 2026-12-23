@@ -90,6 +90,7 @@ storageBucket: "vision-drywall-81a86.firebasestorage.app",
 messagingSenderId: "871173867342",
 appId: "1:871173867342:web:...",
 };
+
 let firebaseConfig = MANUAL_FIREBASE_CONFIG;
 try {
   if (typeof __firebase_config !== 'undefined' && __firebase_config) {
@@ -809,7 +810,10 @@ export default function App() {
   // ============================================================================
   const handleAddCategory = () => {
     const trimmed = newCategoryName.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      showToast('Enter a category name');
+      return;
+    }
     const exists = stageItems.some(
       (s) => s.name.toLowerCase() === trimmed.toLowerCase()
     );
@@ -867,14 +871,37 @@ export default function App() {
   };
 
   const handleSaveTask = () => {
-    if (!taskForm.title.trim()) return;
+    if (!taskForm.title.trim()) {
+      showToast('Enter a task title first');
+      return;
+    }
+
+    // Auto-include any material typed into the input box if user forgot to tap + Add
+    const isLeftover = taskForm.status === 'Completed';
+    const matField = isLeftover ? 'leftoverMaterials' : 'materials';
+    let nextForm = { ...taskForm };
+    if (matInput.type.trim()) {
+      const pendingMat = {
+        id: `mat-${Date.now()}`,
+        type: matInput.type.trim(),
+        size: matInput.size.trim(),
+        quantity: matInput.quantity.trim() || '1',
+        status: isLeftover ? 'Leftover' : 'To Order',
+      };
+      nextForm = {
+        ...nextForm,
+        [matField]: [...(nextForm[matField] || []), pendingMat],
+      };
+      setMatInput({ type: '', size: '', quantity: '' });
+    }
+
     if (editingTaskId) {
       const existing = tasks.find((t) => t.id === editingTaskId);
       const updated = {
         ...existing,
-        ...taskForm,
-        title: taskForm.title.trim(),
-        area: taskForm.area.trim() || 'General Area',
+        ...nextForm,
+        title: nextForm.title.trim(),
+        area: nextForm.area.trim() || 'General Area',
       };
       setTasks((prev) => prev.map((t) => (t.id === editingTaskId ? updated : t)));
       syncDoc('vd_tasks', updated);
@@ -882,9 +909,9 @@ export default function App() {
     } else {
       const newTask = {
         id: `task-${Date.now()}`,
-        ...taskForm,
-        title: taskForm.title.trim(),
-        area: taskForm.area.trim() || 'General Area',
+        ...nextForm,
+        title: nextForm.title.trim(),
+        area: nextForm.area.trim() || 'General Area',
         comments: [],
       };
       setTasks((prev) => [newTask, ...prev]);
@@ -907,29 +934,36 @@ export default function App() {
   };
 
   const addMaterialToForm = () => {
-    if (!matInput.type.trim() || !matInput.quantity.trim()) return;
+    if (!matInput.type.trim()) {
+      showToast('Enter the material type first');
+      return;
+    }
     const isLeftover = taskForm.status === 'Completed';
     const field = isLeftover ? 'leftoverMaterials' : 'materials';
     const item = {
       id: `mat-${Date.now()}`,
       type: matInput.type.trim(),
       size: matInput.size.trim(),
-      quantity: matInput.quantity.trim(),
+      quantity: matInput.quantity.trim() || '1',
       status: isLeftover ? 'Leftover' : 'To Order',
     };
     setTaskForm((prev) => ({ ...prev, [field]: [...(prev[field] || []), item] }));
     setMatInput({ type: '', size: '', quantity: '' });
+    showToast(isLeftover ? 'Leftover material added' : 'Required material added');
   };
 
   const addMaterialToDetail = (task) => {
-    if (!detailMatInput.type.trim() || !detailMatInput.quantity.trim()) return;
+    if (!detailMatInput.type.trim()) {
+      showToast('Enter the material type first');
+      return;
+    }
     const isLeftover = task.status === 'Completed';
     const field = isLeftover ? 'leftoverMaterials' : 'materials';
     const item = {
       id: `mat-${Date.now()}`,
       type: detailMatInput.type.trim(),
       size: detailMatInput.size.trim(),
-      quantity: detailMatInput.quantity.trim(),
+      quantity: detailMatInput.quantity.trim() || '1',
       status: isLeftover ? 'Leftover' : 'To Order',
     };
     setTasks((prev) =>
@@ -988,7 +1022,11 @@ export default function App() {
   };
 
   const addCommentToDetail = () => {
-    if (!detailTask || !commentInput.trim()) return;
+    if (!detailTask) return;
+    if (!commentInput.trim()) {
+      showToast('Write a comment first');
+      return;
+    }
     const newComment = {
       id: `c-${Date.now()}`,
       author: userName,
@@ -1044,7 +1082,10 @@ export default function App() {
 
   const addTodoItem = (todoId) => {
     const text = (todoItemDrafts[todoId] || '').trim();
-    if (!text) return;
+    if (!text) {
+      showToast('Enter a checklist item first');
+      return;
+    }
     setTodos((prev) =>
       prev.map((list) => {
         if (list.id !== todoId) return list;
@@ -1063,7 +1104,10 @@ export default function App() {
   // BLUEPRINT PIN ACTIONS
   // ============================================================================
   const handleAddPin = () => {
-    if (!newPinForm.area.trim()) return;
+    if (!newPinForm.area.trim()) {
+      showToast('Enter a room or area name');
+      return;
+    }
     const roomMatch = DEFAULT_BLUEPRINT_ROOMS.find(
       (r) => r.label.toLowerCase() === newPinForm.area.trim().toLowerCase()
     );
@@ -2282,27 +2326,30 @@ export default function App() {
                       <input
                         value={matInput.type}
                         onChange={(e) => setMatInput((p) => ({ ...p, type: e.target.value }))}
+                        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addMaterialToForm())}
                         placeholder="Type (e.g., Drywall 5/8)"
                         className="sm:col-span-5 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs"
                       />
                       <input
                         value={matInput.size}
                         onChange={(e) => setMatInput((p) => ({ ...p, size: e.target.value }))}
+                        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addMaterialToForm())}
                         placeholder="Size (e.g., 10')"
-                        className="sm:col-span-3 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                        className="sm:col-span-2 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs"
                       />
                       <input
                         value={matInput.quantity}
                         onChange={(e) => setMatInput((p) => ({ ...p, quantity: e.target.value }))}
-                        placeholder="Qty"
+                        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addMaterialToForm())}
+                        placeholder="Qty (default 1)"
                         className="sm:col-span-3 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs"
                       />
                       <button
                         type="button"
                         onClick={addMaterialToForm}
-                        className="sm:col-span-1 bg-slate-900 text-white rounded-lg py-2 flex items-center justify-center"
+                        className="sm:col-span-2 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-xs rounded-lg py-2 px-2 flex items-center justify-center gap-1 transition"
                       >
-                        <Plus size={15} />
+                        <Plus size={14} /> Add
                       </button>
                     </div>
                     {list.length > 0 && (
@@ -2522,26 +2569,30 @@ export default function App() {
                       <input
                         value={detailMatInput.type}
                         onChange={(e) => setDetailMatInput((p) => ({ ...p, type: e.target.value }))}
-                        placeholder="Type"
+                        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addMaterialToDetail(detailTask))}
+                        placeholder="Type (e.g., Drywall 5/8)"
                         className="sm:col-span-5 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs"
                       />
                       <input
                         value={detailMatInput.size}
                         onChange={(e) => setDetailMatInput((p) => ({ ...p, size: e.target.value }))}
+                        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addMaterialToDetail(detailTask))}
                         placeholder="Size"
-                        className="sm:col-span-3 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                        className="sm:col-span-2 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs"
                       />
                       <input
                         value={detailMatInput.quantity}
                         onChange={(e) => setDetailMatInput((p) => ({ ...p, quantity: e.target.value }))}
-                        placeholder="Qty"
+                        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addMaterialToDetail(detailTask))}
+                        placeholder="Qty (default 1)"
                         className="sm:col-span-3 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs"
                       />
                       <button
+                        type="button"
                         onClick={() => addMaterialToDetail(detailTask)}
-                        className="sm:col-span-1 bg-slate-900 text-white rounded-lg py-2 flex items-center justify-center"
+                        className="sm:col-span-2 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-xs rounded-lg py-2 px-2 flex items-center justify-center gap-1 transition"
                       >
-                        <Plus size={15} />
+                        <Plus size={14} /> Add
                       </button>
                     </div>
                   </div>

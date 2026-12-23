@@ -1,11 +1,13 @@
 // ============================================================================
 // VISION DRYWALL - iPAD EDITION (Web Preview & iPad Safari / PWA Ready)
 // Features:
+// - Official Vision Drywall logo & brand blue (#335DFF)
 // - Fixed iPad sidebar navigation & split-view Blueprints workspace
 // - 6 Interior Finish stages (Layout, Metal Frame, Insulation, Drywall, Fire Tape, Fire Caulking)
+// - Kanban Task Board with "+ Add task" buttons in every column
 // - Required Materials (Ready to Start / In Progress) & Leftover Materials (Completed)
-// - Photo upload (supports iPad camera/gallery via file picker), Comments, To-Do Lists & Reports
-// - Automatic local persistence (localStorage) so data stays safe across refreshes
+// - Photo upload (iPad camera/gallery), Comments, To-Do Lists & Reports
+// - Firebase Cloud Sync (optional) with automatic localStorage persistence
 // ============================================================================
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
@@ -21,7 +23,6 @@ import {
   collection,
   doc,
   setDoc,
-  updateDoc,
   deleteDoc,
   onSnapshot,
 } from 'firebase/firestore';
@@ -53,8 +54,11 @@ import {
 
 // ============================================================================
 // OFFICIAL BRAND LOGO COMPONENT (VISION DRYWALL)
-// Clean geometric white corner mark + royal blue inner square
+// Reference: https://www.visiondrywall.ca/join
+// Clean geometric white corner mark + royal blue (#335DFF) inner square
 // ============================================================================
+const BRAND_BLUE = '#335DFF';
+
 function VisionDrywallLogo({ size = 34 }) {
   return (
     <svg
@@ -67,7 +71,7 @@ function VisionDrywallLogo({ size = 34 }) {
       className="shrink-0"
     >
       <path d="M8 6H34V32H24V16H8V6Z" fill="#FFFFFF" />
-      <rect x="8" y="20" width="12" height="12" fill="#2E5BFF" />
+      <rect x="8" y="20" width="12" height="12" fill={BRAND_BLUE} />
     </svg>
   );
 }
@@ -77,12 +81,12 @@ function VisionDrywallLogo({ size = 34 }) {
 // Leave apiKey empty to keep running in localStorage fallback mode.
 // ============================================================================
 const MANUAL_FIREBASE_CONFIG = {
-  apiKey: '',
-  authDomain: '',
-  projectId: '',
-  storageBucket: '',
-  messagingSenderId: '',
-  appId: '',
+apiKey: "AIzaSy...",
+authDomain: "vision-drywall-81a86.firebaseapp.com",
+projectId: "vision-drywall-81a86",
+storageBucket: "vision-drywall-81a86.firebasestorage.app",
+messagingSenderId: "871173867342",
+appId: "1:871173867342:web:...",
 };
 
 let firebaseConfig = MANUAL_FIREBASE_CONFIG;
@@ -109,12 +113,11 @@ const docPath = (name, id) => doc(db, 'artifacts', appId, 'public', 'data', name
 // ============================================================================
 // STORAGE KEYS (Fallback when Firebase is not configured)
 // ============================================================================
-// STORAGE KEYS (Data stays safe across app code updates)
-// ============================================================================
 const STORAGE_KEYS = {
   tasks: 'vision_drywall_ipad_tasks_v1',
   todos: 'vision_drywall_ipad_todos_v1',
   pins: 'vision_drywall_ipad_pins_v1',
+  stages: 'vision_drywall_ipad_stages_v1',
   userName: 'vision_drywall_ipad_user_v1',
 };
 
@@ -138,29 +141,33 @@ const writeStorage = (key, value) => {
 // ============================================================================
 // DOMAIN CONSTANTS (INTERIOR FINISH)
 // ============================================================================
-const STAGES = [
-  'Layout',
-  'Metal Frame',
-  'Insulation',
-  'Drywall',
-  'Fire Tape',
-  'Fire Caulking',
+const DEFAULT_STAGES = [
+  { id: 'layout', name: 'Layout', color: '#6366F1' },
+  { id: 'metal-frame', name: 'Metal Frame', color: '#0EA5E9' },
+  { id: 'insulation', name: 'Insulation', color: '#F59E0B' },
+  { id: 'drywall', name: 'Drywall', color: '#64748B' },
+  { id: 'fire-tape', name: 'Fire Tape', color: '#EA580C' },
+  { id: 'fire-caulking', name: 'Fire Caulking', color: '#EF4444' },
+];
+
+const CATEGORY_PALETTE = [
+  '#335DFF',
+  '#6366F1',
+  '#0EA5E9',
+  '#10B981',
+  '#F59E0B',
+  '#EA580C',
+  '#EF4444',
+  '#EC4899',
+  '#8B5CF6',
+  '#64748B',
 ];
 
 const STATUSES = ['Ready to Start', 'In Progress', 'Completed'];
 
-const STAGE_COLORS = {
-  Layout: '#6366F1',
-  'Metal Frame': '#0EA5E9',
-  Insulation: '#F59E0B',
-  Drywall: '#64748B',
-  'Fire Tape': '#EA580C',
-  'Fire Caulking': '#EF4444',
-};
-
 const STATUS_COLORS = {
   'Ready to Start': { bg: '#FEF3C7', text: '#92400E', dot: '#F59E0B' },
-  'In Progress': { bg: '#DBEAFE', text: '#1E40AF', dot: '#2563EB' },
+  'In Progress': { bg: '#DBEAFE', text: '#1E40AF', dot: '#335DFF' },
   Completed: { bg: '#D1FAE5', text: '#065F46', dot: '#10B981' },
 };
 
@@ -170,7 +177,6 @@ const PRIORITY_COLORS = {
   High: { bg: '#FEE2E2', text: '#B91C1C' },
 };
 
-// Interactive Blueprint Rooms (percentage coordinates on the floor plan canvas)
 const DEFAULT_BLUEPRINT_ROOMS = [
   { id: 'room-301', label: 'ROOM 301', subtitle: '515 sq ft • Office', x: 5, y: 8, w: 28, h: 35 },
   { id: 'room-302', label: 'ROOM 302', subtitle: '560 sq ft • Conference', x: 36, y: 8, w: 28, h: 35 },
@@ -290,7 +296,6 @@ const INITIAL_TODOS = [
 // MAIN COMPONENT
 // ============================================================================
 export default function App() {
-  // Navigation
   const [activeTab, setActiveTab] = useState('dashboard'); // dashboard | tasks | blueprints | todos | reports
 
   // Firebase Auth & Sync State
@@ -301,7 +306,27 @@ export default function App() {
   const [tasks, setTasks] = useState(() => readStorage(STORAGE_KEYS.tasks, INITIAL_TASKS));
   const [todos, setTodos] = useState(() => readStorage(STORAGE_KEYS.todos, INITIAL_TODOS));
   const [pins, setPins] = useState(() => readStorage(STORAGE_KEYS.pins, INITIAL_PINS));
+  const [stageItems, setStageItems] = useState(() => {
+    const saved = readStorage(STORAGE_KEYS.stages, DEFAULT_STAGES);
+    return Array.isArray(saved) && saved.length > 0 ? saved : DEFAULT_STAGES;
+  });
   const [userName] = useState(() => readStorage(STORAGE_KEYS.userName, 'Foreman'));
+
+  // Derived stage names & color map
+  const STAGES = useMemo(() => stageItems.map((s) => s.name), [stageItems]);
+  const STAGE_COLORS = useMemo(() => {
+    const map = {};
+    stageItems.forEach((s) => {
+      map[s.name] = s.color || '#64748B';
+    });
+    return map;
+  }, [stageItems]);
+  const getStageColor = (name) => STAGE_COLORS[name] || '#64748B';
+
+  // Category Manager Modal State
+  const [showCategoriesModal, setShowCategoriesModal] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryColor, setNewCategoryColor] = useState('#335DFF');
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -352,8 +377,9 @@ export default function App() {
   useEffect(() => writeStorage(STORAGE_KEYS.tasks, tasks), [tasks]);
   useEffect(() => writeStorage(STORAGE_KEYS.todos, todos), [todos]);
   useEffect(() => writeStorage(STORAGE_KEYS.pins, pins), [pins]);
+  useEffect(() => writeStorage(STORAGE_KEYS.stages, stageItems), [stageItems]);
 
-  // 1. Firebase Authentication (runs first)
+  // 1. Firebase Authentication
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) return;
     const initAuth = async () => {
@@ -374,7 +400,7 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // 2. Real-time Firestore Sync Listeners (guarded by user)
+  // 2. Real-time Firestore Sync Listeners
   useEffect(() => {
     if (!isFirebaseConfigured || !db || !user) return;
 
@@ -408,14 +434,25 @@ export default function App() {
       (err) => console.error('Sync pins error:', err)
     );
 
+    const unsubStages = onSnapshot(
+      colPath('vd_stages'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+        if (list.length > 0) setStageItems(list);
+      },
+      (err) => console.error('Sync stages error:', err)
+    );
+
     return () => {
       unsubTasks();
       unsubTodos();
       unsubPins();
+      unsubStages();
     };
   }, [user]);
 
-  // Helper to sync a document to Firestore if configured
   const syncDoc = async (colName, item) => {
     if (!isFirebaseConfigured || !db || !user || !item?.id) return;
     try {
@@ -476,7 +513,8 @@ export default function App() {
     });
 
     return { total, ready, inProgress, completed, pct, byStage };
-  }, [tasks]);
+  }, [tasks, STAGES]);
+
 
   const detailTask = useMemo(
     () => tasks.find((t) => t.id === detailTaskId) || null,
@@ -496,9 +534,45 @@ export default function App() {
   }, [tasks, selectedPin]);
 
   // ============================================================================
+  // CATEGORY (STAGE) ACTIONS
+  // ============================================================================
+  const handleAddCategory = () => {
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) return;
+    const exists = stageItems.some(
+      (s) => s.name.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (exists) {
+      showToast('Category already exists');
+      return;
+    }
+    const newItem = {
+      id: `stage-${Date.now()}`,
+      name: trimmed,
+      color: newCategoryColor,
+      order: stageItems.length,
+    };
+    setStageItems((prev) => [...prev, newItem]);
+    syncDoc('vd_stages', newItem);
+    setNewCategoryName('');
+    showToast(`Added "${trimmed}"`);
+  };
+
+  const handleDeleteCategory = (stageObj) => {
+    if (stageItems.length <= 1) {
+      showToast('Keep at least one category');
+      return;
+    }
+    setStageItems((prev) => prev.filter((s) => s.id !== stageObj.id));
+    removeCloudDoc('vd_stages', stageObj.id);
+    if (filterStage === stageObj.name) setFilterStage('All');
+    showToast(`Removed "${stageObj.name}"`);
+  };
+
+  // ============================================================================
   // TASK ACTIONS
   // ============================================================================
-  const openNewTask = (defaultStatus = 'Ready to Start', defaultStage = 'Drywall', defaultArea = '') => {
+  const openNewTask = (defaultStatus = 'Ready to Start', defaultStage = STAGES[0] || 'Drywall', defaultArea = '') => {
     setEditingTaskId(null);
     setTaskForm({
       title: '',
@@ -512,25 +586,6 @@ export default function App() {
       materials: [],
       leftoverMaterials: [],
       photos: [],
-    });
-    setMatInput({ type: '', size: '', quantity: '' });
-    setShowTaskModal(true);
-  };
-
-  const openEditTask = (task) => {
-    setEditingTaskId(task.id);
-    setTaskForm({
-      title: task.title || '',
-      stage: task.stage || 'Drywall',
-      area: task.area || '',
-      status: task.status || 'Ready to Start',
-      priority: task.priority || 'Medium',
-      assignee: task.assignee || '',
-      dueDate: task.dueDate || '',
-      notes: task.notes || '',
-      materials: task.materials || [],
-      leftoverMaterials: task.leftoverMaterials || [],
-      photos: task.photos || [],
     });
     setMatInput({ type: '', size: '', quantity: '' });
     setShowTaskModal(true);
@@ -630,9 +685,12 @@ export default function App() {
     reader.onload = () => {
       const newPhoto = { id: `ph-${Date.now()}`, uri: reader.result };
       setTasks((prev) =>
-        prev.map((t) =>
-          t.id === taskId ? { ...t, photos: [...(t.photos || []), newPhoto] } : t
-        )
+        prev.map((t) => {
+          if (t.id !== taskId) return t;
+          const updated = { ...t, photos: [...(t.photos || []), newPhoto] };
+          syncDoc('vd_tasks', updated);
+          return updated;
+        })
       );
       showToast('Photo attached');
     };
@@ -661,11 +719,12 @@ export default function App() {
       createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
     setTasks((prev) =>
-      prev.map((t) =>
-        t.id === detailTask.id
-          ? { ...t, comments: [...(t.comments || []), newComment] }
-          : t
-      )
+      prev.map((t) => {
+        if (t.id !== detailTask.id) return t;
+        const updated = { ...t, comments: [...(t.comments || []), newComment] };
+        syncDoc('vd_tasks', updated);
+        return updated;
+      })
     );
     setCommentInput('');
   };
@@ -788,7 +847,7 @@ export default function App() {
         </div>
         <button
           onClick={() => openNewTask()}
-          className="inline-flex items-center gap-1.5 bg-[#2E5BFF] hover:bg-blue-500 text-white font-bold text-sm px-4 py-2.5 rounded-lg transition shadow-sm"
+          className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-sm px-4 py-2.5 rounded-lg transition shadow-sm"
         >
           <Plus size={18} /> New Task
         </button>
@@ -800,7 +859,7 @@ export default function App() {
           <p className="text-xs font-semibold text-neutral-400">Overall Progress</p>
           <p className="text-3xl font-extrabold mt-1.5">{stats.pct}%</p>
           <div className="h-2 bg-neutral-700 rounded-full mt-3 overflow-hidden">
-            <div className="h-full bg-[#2E5BFF] rounded-full transition-all" style={{ width: `${stats.pct}%` }} />
+            <div className="h-full bg-[#335DFF] rounded-full transition-all" style={{ width: `${stats.pct}%` }} />
           </div>
         </div>
         <div className="bg-white rounded-xl p-4 border border-slate-200">
@@ -810,7 +869,7 @@ export default function App() {
         </div>
         <div className="bg-white rounded-xl p-4 border border-slate-200">
           <p className="text-xs font-semibold text-slate-500">In Progress</p>
-          <p className="text-3xl font-extrabold text-[#2E5BFF] mt-1.5">{stats.inProgress}</p>
+          <p className="text-3xl font-extrabold text-[#335DFF] mt-1.5">{stats.inProgress}</p>
           <p className="text-xs text-slate-400 mt-1">active on site</p>
         </div>
         <div className="bg-white rounded-xl p-4 border border-slate-200">
@@ -831,7 +890,7 @@ export default function App() {
                 setFilterStage(item.stage);
                 setActiveTab('tasks');
               }}
-              className="text-left bg-white rounded-2xl p-4 border border-slate-200 hover:border-amber-400 hover:shadow-sm transition"
+              className="text-left bg-white rounded-2xl p-4 border border-slate-200 hover:border-[#335DFF]/60 hover:shadow-sm transition"
             >
               <div className="flex items-center justify-between mb-2.5">
                 <div className="flex items-center gap-2">
@@ -877,7 +936,7 @@ export default function App() {
         </div>
         <button
           onClick={() => openNewTask()}
-          className="inline-flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm px-4 py-2.5 rounded-xl transition shadow-sm"
+          className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-sm px-4 py-2.5 rounded-xl transition shadow-sm"
         >
           <Plus size={18} /> New Task
         </button>
@@ -891,10 +950,10 @@ export default function App() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search task, room, or assignee..."
-            className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-4 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+            className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
           />
         </div>
-        <div className="flex gap-2 overflow-x-auto pb-1">
+        <div className="flex gap-2 overflow-x-auto pb-1 items-center">
           {['All', ...STAGES].map((st) => {
             const active = filterStage === st;
             return (
@@ -911,10 +970,17 @@ export default function App() {
               </button>
             );
           })}
+          <button
+            onClick={() => setShowCategoriesModal(true)}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-extrabold whitespace-nowrap border border-dashed border-[#335DFF] text-[#335DFF] bg-blue-50 hover:bg-[#335DFF] hover:text-white transition"
+            title="Add or delete categories"
+          >
+            <Plus size={13} /> Categories
+          </button>
           {filterArea !== 'All' && (
             <button
               onClick={() => setFilterArea('All')}
-              className="px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap bg-amber-100 text-amber-900 border border-amber-400"
+              className="px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap bg-blue-100 text-blue-900 border border-[#335DFF]"
             >
               Area: {filterArea} ✕
             </button>
@@ -923,7 +989,7 @@ export default function App() {
       </div>
 
       {/* Kanban Columns */}
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-3 gap-4 overflow-y-auto pb-4">
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-3 gap-4 overflow-y-auto pb-4 items-start">
         {STATUSES.map((status) => {
           const colTasks = filteredTasks.filter((t) => t.status === status);
           const sc = STATUS_COLORS[status];
@@ -941,10 +1007,17 @@ export default function App() {
                   </span>
                 </div>
                 <button
-                  onClick={() => openNewTask(status)}
-                  className="text-slate-500 hover:text-slate-900 p-1 rounded-lg hover:bg-slate-200"
+                  onClick={() =>
+                    openNewTask(
+                      status,
+                      filterStage === 'All' ? 'Drywall' : filterStage,
+                      filterArea === 'All' ? '' : filterArea
+                    )
+                  }
+                  className="text-white bg-[#335DFF] hover:bg-[#254CE6] p-1 rounded-lg transition"
+                  title={`Add task in ${status}`}
                 >
-                  <Plus size={18} />
+                  <Plus size={16} />
                 </button>
               </div>
 
@@ -962,14 +1035,14 @@ export default function App() {
                       <button
                         key={task.id}
                         onClick={() => setDetailTaskId(task.id)}
-                        className="w-full text-left bg-white rounded-xl p-3.5 border border-slate-200 hover:border-amber-400 hover:shadow-sm transition"
+                        className="w-full text-left bg-white rounded-xl p-3.5 border border-slate-200 hover:border-[#335DFF]/60 hover:shadow-sm transition"
                       >
                         <div className="flex items-center justify-between gap-2 mb-2">
                           <span
                             className="text-[11px] font-extrabold px-2 py-0.5 rounded-md"
                             style={{
-                              backgroundColor: `${STAGE_COLORS[task.stage]}18`,
-                              color: STAGE_COLORS[task.stage],
+                              backgroundColor: `${getStageColor(task.stage)}18`,
+                              color: getStageColor(task.stage),
                             }}
                           >
                             {task.stage}
@@ -1018,6 +1091,19 @@ export default function App() {
                   })
                 )}
               </div>
+
+              <button
+                onClick={() =>
+                  openNewTask(
+                    status,
+                    filterStage === 'All' ? 'Drywall' : filterStage,
+                    filterArea === 'All' ? '' : filterArea
+                  )
+                }
+                className="mt-3 w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl border border-dashed border-[#335DFF]/50 bg-white hover:bg-[#335DFF] text-[#335DFF] hover:text-white text-xs font-extrabold transition"
+              >
+                <Plus size={15} /> Add task in {status}
+              </button>
             </div>
           );
         })}
@@ -1051,7 +1137,7 @@ export default function App() {
           </button>
           <button
             onClick={() => setShowAddPinModal(true)}
-            className="inline-flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs px-3.5 py-2.5 rounded-xl"
+            className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-xs px-3.5 py-2.5 rounded-xl transition shadow-sm"
           >
             <MapPin size={15} /> Add Shortcut
           </button>
@@ -1108,8 +1194,8 @@ export default function App() {
                 style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
                 className={`absolute -translate-x-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-extrabold shadow-lg transition ${
                   active
-                    ? 'bg-amber-500 text-slate-950 scale-105 z-10'
-                    : 'bg-blue-600 text-white hover:bg-blue-500'
+                    ? 'bg-[#335DFF] text-white scale-105 z-10 ring-2 ring-white'
+                    : 'bg-slate-800 text-white hover:bg-[#335DFF]'
                 }`}
               >
                 <MapPin size={13} />
@@ -1120,7 +1206,7 @@ export default function App() {
         </div>
 
         {/* Linked Tasks Inspector */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col min-h-[280px]">
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col min-h-[280px] overflow-y-auto">
           {selectedPin ? (
             <>
               <div className="flex items-start justify-between mb-3">
@@ -1142,12 +1228,12 @@ export default function App() {
 
               <button
                 onClick={() => openNewTask('Ready to Start', selectedPin.stage, selectedPin.area)}
-                className="w-full inline-flex items-center justify-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs py-2.5 rounded-xl mb-3"
+                className="w-full inline-flex items-center justify-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-xs py-2.5 rounded-xl mb-3 transition shadow-sm"
               >
                 <Plus size={15} /> New Task in {selectedPin.area}
               </button>
 
-              <div className="flex-1 overflow-y-auto space-y-2">
+              <div className="space-y-2 flex-1">
                 {pinLinkedTasks.length === 0 ? (
                   <p className="text-xs text-slate-400 text-center py-6">
                     No tasks linked to this room yet.
@@ -1159,12 +1245,12 @@ export default function App() {
                       onClick={() => setDetailTaskId(t.id)}
                       className="w-full text-left bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl p-3 transition"
                     >
-                      <p className="text-xs font-bold text-slate-900">{t.title}</p>
+                      <p className="text-xs font-extrabold text-slate-900">{t.title}</p>
                       <div className="flex items-center justify-between mt-1.5 text-[11px]">
                         <span className="font-bold" style={{ color: STAGE_COLORS[t.stage] }}>
                           {t.stage}
                         </span>
-                        <span className="text-slate-500">{t.status}</span>
+                        <span className="text-slate-500 font-semibold">{t.status}</span>
                       </div>
                     </button>
                   ))
@@ -1172,7 +1258,9 @@ export default function App() {
               </div>
             </>
           ) : (
-            <p className="text-xs text-slate-400 text-center my-auto">Select a pin on the blueprint.</p>
+            <p className="text-xs text-slate-400 text-center my-auto">
+              Select a room or pin on the blueprint to inspect linked tasks.
+            </p>
           )}
         </div>
       </div>
@@ -1184,67 +1272,77 @@ export default function App() {
   // ============================================================================
   const renderTodos = () => (
     <div className="p-5 md:p-6 space-y-5 overflow-y-auto h-full">
-      <div>
-        <h1 className="text-2xl font-extrabold text-slate-900">To-Do Lists</h1>
-        <p className="text-xs text-slate-500">Daily crew checklists and punch lists</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold text-slate-900">To-Do Lists</h1>
+          <p className="text-xs text-slate-500">Field checklists & daily punch lists</p>
+        </div>
+        <div className="flex gap-2 w-full sm:w-auto">
+          <input
+            value={newTodoTitle}
+            onChange={(e) => setNewTodoTitle(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && addTodoList()}
+            placeholder="New checklist title..."
+            className="flex-1 sm:w-64 bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
+          />
+          <button
+            onClick={addTodoList}
+            className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-sm px-4 py-2.5 rounded-xl whitespace-nowrap transition shadow-sm"
+          >
+            <Plus size={18} /> Create List
+          </button>
+        </div>
       </div>
 
-      <div className="flex gap-2.5">
-        <input
-          value={newTodoTitle}
-          onChange={(e) => setNewTodoTitle(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && addTodoList()}
-          placeholder="New checklist title (e.g., Floor 4 Prep)..."
-          className="flex-1 bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
-        />
-        <button
-          onClick={addTodoList}
-          className="inline-flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm px-4 py-2.5 rounded-xl whitespace-nowrap"
-        >
-          <Plus size={18} /> Create List
-        </button>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {todos.map((list) => {
           const doneCount = list.items.filter((i) => i.done).length;
           return (
-            <div key={list.id} className="bg-white rounded-2xl p-4 border border-slate-200 flex flex-col">
-              <div className="flex items-start justify-between mb-3">
+            <div
+              key={list.id}
+              className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col gap-3"
+            >
+              <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-extrabold text-slate-900">{list.title}</h3>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
+                  <h3 className="font-extrabold text-slate-900 text-base">{list.title}</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
                     {doneCount}/{list.items.length} completed
                   </p>
                 </div>
                 <button
-                  onClick={() => setConfirmDelete({ type: 'todo', id: list.id, label: list.title })}
-                  className="text-slate-400 hover:text-red-500 p-1"
+                  onClick={() =>
+                    setConfirmDelete({ type: 'todo', id: list.id, label: list.title })
+                  }
+                  className="text-slate-400 hover:text-red-500 p-1 rounded-lg"
                 >
                   <Trash2 size={16} />
                 </button>
               </div>
 
-              <div className="space-y-2 flex-1">
+              <div className="space-y-2">
                 {list.items.map((item) => (
                   <button
                     key={item.id}
                     onClick={() => toggleTodoItem(list.id, item.id)}
-                    className="w-full text-left flex items-center gap-2.5 py-1.5 text-sm"
+                    className="w-full text-left flex items-start gap-2.5 p-2 rounded-xl hover:bg-slate-50 transition"
                   >
                     {item.done ? (
-                      <CheckSquare2 size={18} className="text-emerald-500 shrink-0" />
+                      <CheckSquare2 size={18} className="text-emerald-600 shrink-0 mt-0.5" />
                     ) : (
-                      <Square size={18} className="text-slate-400 shrink-0" />
+                      <Square size={18} className="text-slate-400 shrink-0 mt-0.5" />
                     )}
-                    <span className={item.done ? 'line-through text-slate-400' : 'text-slate-700'}>
+                    <span
+                      className={`text-sm ${
+                        item.done ? 'line-through text-slate-400' : 'text-slate-800'
+                      }`}
+                    >
                       {item.text}
                     </span>
                   </button>
                 ))}
               </div>
 
-              <div className="flex gap-2 mt-3 pt-3 border-t border-slate-100">
+              <div className="flex gap-2 pt-2 border-t border-slate-100">
                 <input
                   value={todoItemDrafts[list.id] || ''}
                   onChange={(e) =>
@@ -1252,11 +1350,11 @@ export default function App() {
                   }
                   onKeyDown={(e) => e.key === 'Enter' && addTodoItem(list.id)}
                   placeholder="Add item..."
-                  className="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
                 />
                 <button
                   onClick={() => addTodoItem(list.id)}
-                  className="bg-slate-900 hover:bg-slate-800 text-white w-9 h-9 rounded-lg flex items-center justify-center"
+                  className="bg-slate-900 hover:bg-slate-800 text-white px-3 rounded-xl flex items-center justify-center"
                 >
                   <Plus size={16} />
                 </button>
@@ -1345,12 +1443,12 @@ export default function App() {
                 onClick={() => setActiveTab(item.id)}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-bold transition ${
                   active
-                    ? 'bg-[#2E5BFF] text-white shadow-sm'
+                    ? 'bg-[#335DFF] text-white shadow-sm'
                     : 'text-neutral-300 hover:bg-neutral-800 hover:text-white'
                 }`}
               >
                 <Icon size={18} />
-                <span>{item.label}</span>
+                {item.label}
               </button>
             );
           })}
@@ -1371,7 +1469,7 @@ export default function App() {
             )}
           </div>
           <div className="flex items-center gap-2 text-xs text-neutral-300">
-            <UserCircle size={20} className="text-[#2E5BFF]" />
+            <UserCircle size={20} className="text-[#335DFF]" />
             <span className="font-semibold">{userName}</span>
           </div>
           <p className="text-[10px] text-neutral-500 pt-1">
@@ -1396,7 +1494,7 @@ export default function App() {
                 key={item.id}
                 onClick={() => setActiveTab(item.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${
-                  active ? 'bg-[#2E5BFF] text-white' : 'bg-neutral-800 text-neutral-200'
+                  active ? 'bg-[#335DFF] text-white' : 'bg-neutral-800 text-neutral-200'
                 }`}
               >
                 {item.label}
@@ -1416,385 +1514,100 @@ export default function App() {
       </main>
 
       {/* ==================================================================== */}
-      {/* MODAL: CREATE / EDIT TASK */}
+      {/* MODAL: MANAGE CATEGORIES (ADD / DELETE) */}
       {/* ==================================================================== */}
-      {showTaskModal && (
+      {showCategoriesModal && (
         <div className="fixed inset-0 bg-slate-950/60 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+          <div className="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col max-h-[85vh]">
             <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between">
-              <h2 className="font-extrabold text-base">
-                {editingTaskId ? 'Edit Task' : 'New Task'}
-              </h2>
-              <button onClick={() => setShowTaskModal(false)} className="text-slate-300 hover:text-white">
+              <h2 className="font-extrabold text-base">Manage Categories</h2>
+              <button
+                onClick={() => setShowCategoriesModal(false)}
+                className="text-slate-300 hover:text-white"
+              >
                 <X size={20} />
               </button>
             </div>
 
             <div className="p-5 space-y-4 overflow-y-auto">
-              <input
-                value={taskForm.title}
-                onChange={(e) => setTaskForm((p) => ({ ...p, title: e.target.value }))}
-                placeholder="Task title *"
-                className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-              />
-
-              <div>
-                <p className="text-xs font-extrabold text-slate-600 uppercase mb-1.5">Stage</p>
-                <div className="flex gap-1.5 overflow-x-auto pb-1">
-                  {STAGES.map((st) => (
+              {/* Add New Category */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+                <p className="text-xs font-extrabold text-slate-600 uppercase">
+                  Add New Category
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleAddCategory()}
+                    placeholder="e.g., Ceiling, Painting, Framing..."
+                    className="flex-1 bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
+                  />
+                  <button
+                    onClick={handleAddCategory}
+                    className="bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-xs px-4 rounded-xl transition"
+                  >
+                    Add
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {CATEGORY_PALETTE.map((hex) => (
                     <button
-                      key={st}
-                      onClick={() => setTaskForm((p) => ({ ...p, stage: st }))}
-                      className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border ${
-                        taskForm.stage === st
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-white text-slate-600 border-slate-300'
+                      key={hex}
+                      type="button"
+                      onClick={() => setNewCategoryColor(hex)}
+                      style={{ backgroundColor: hex }}
+                      className={`w-6 h-6 rounded-full transition ${
+                        newCategoryColor === hex
+                          ? 'ring-2 ring-offset-2 ring-slate-900 scale-110'
+                          : 'opacity-80 hover:opacity-100'
                       }`}
-                    >
-                      {st}
-                    </button>
+                      title={hex}
+                    />
                   ))}
                 </div>
               </div>
 
-              <div>
-                <p className="text-xs font-extrabold text-slate-600 uppercase mb-1.5">Status</p>
-                <div className="grid grid-cols-3 gap-2">
-                  {STATUSES.map((st) => {
-                    const active = taskForm.status === st;
-                    return (
-                      <button
-                        key={st}
-                        onClick={() => setTaskForm((p) => ({ ...p, status: st }))}
-                        className="py-2 rounded-xl border text-xs font-bold transition"
-                        style={{
-                          backgroundColor: active ? STATUS_COLORS[st].bg : '#FFFFFF',
-                          borderColor: active ? STATUS_COLORS[st].dot : '#CBD5E1',
-                          color: active ? STATUS_COLORS[st].text : '#64748B',
-                        }}
-                      >
-                        {st}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <input
-                  value={taskForm.area}
-                  onChange={(e) => setTaskForm((p) => ({ ...p, area: e.target.value }))}
-                  placeholder="Room / Area (e.g., Room 301)"
-                  className="border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-                />
-                <input
-                  value={taskForm.assignee}
-                  onChange={(e) => setTaskForm((p) => ({ ...p, assignee: e.target.value }))}
-                  placeholder="Assignee"
-                  className="border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-                />
-              </div>
-
-              {/* Dynamic Materials Box */}
-              {(() => {
-                const isLeftover = taskForm.status === 'Completed';
-                const field = isLeftover ? 'leftoverMaterials' : 'materials';
-                const list = taskForm[field] || [];
-                return (
-                  <div
-                    className={`rounded-xl border p-3.5 space-y-2.5 ${
-                      isLeftover ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'
-                    }`}
-                  >
-                    <p
-                      className={`text-xs font-extrabold uppercase ${
-                        isLeftover ? 'text-emerald-800' : 'text-amber-800'
-                      }`}
+              {/* Existing Categories List */}
+              <div className="space-y-2">
+                <p className="text-xs font-extrabold text-slate-600 uppercase">
+                  Active Categories ({stageItems.length})
+                </p>
+                {stageItems.map((st) => {
+                  const taskCount = tasks.filter((t) => t.stage === st.name).length;
+                  return (
+                    <div
+                      key={st.id}
+                      className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3.5 py-2.5"
                     >
-                      {isLeftover ? 'Leftover Materials' : 'Required Materials'}
-                    </p>
-                    <div className="flex gap-1.5">
-                      <input
-                        value={matInput.type}
-                        onChange={(e) => setMatInput((p) => ({ ...p, type: e.target.value }))}
-                        placeholder="Type (5/8 type X)"
-                        className="flex-[2] bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
-                      />
-                      <input
-                        value={matInput.size}
-                        onChange={(e) => setMatInput((p) => ({ ...p, size: e.target.value }))}
-                        placeholder="Size (10')"
-                        className="flex-1 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
-                      />
-                      <input
-                        value={matInput.quantity}
-                        onChange={(e) => setMatInput((p) => ({ ...p, quantity: e.target.value }))}
-                        placeholder="Qty (10)"
-                        className="flex-1 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
-                      />
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="w-3.5 h-3.5 rounded-full shrink-0"
+                          style={{ backgroundColor: st.color }}
+                        />
+                        <span className="text-sm font-bold text-slate-900 truncate">
+                          {st.name}
+                        </span>
+                        <span className="text-[11px] font-semibold text-slate-400">
+                          {taskCount} task(s)
+                        </span>
+                      </div>
                       <button
-                        onClick={addMaterialToForm}
-                        className="bg-slate-900 text-white px-2.5 rounded-lg flex items-center justify-center"
+                        onClick={() => handleDeleteCategory(st)}
+                        disabled={stageItems.length <= 1}
+                        className={`p-1.5 rounded-lg transition ${
+                          stageItems.length <= 1
+                            ? 'text-slate-300 cursor-not-allowed'
+                            : 'text-slate-400 hover:text-red-600 hover:bg-red-50'
+                        }`}
+                        title="Delete category"
                       >
-                        <Plus size={16} />
+                        <Trash2 size={15} />
                       </button>
                     </div>
-                    {list.map((m) => (
-                      <div key={m.id} className="bg-white rounded-lg px-3 py-1.5 text-xs text-slate-900">
-                        <span className="font-bold">{m.type}</span>
-                        {m.size ? ` • ${m.size}` : ''} • {m.quantity}
-                      </div>
-                    ))}
-                  </div>
-                );
-              })()}
-
-              <textarea
-                value={taskForm.notes}
-                onChange={(e) => setTaskForm((p) => ({ ...p, notes: e.target.value }))}
-                placeholder="Field notes..."
-                rows={3}
-                className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-              />
-
-              <button
-                onClick={handleSaveTask}
-                className="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm py-3 rounded-xl transition"
-              >
-                {editingTaskId ? 'Save Changes' : 'Create Task'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================================================================== */}
-      {/* MODAL: TASK DETAILS */}
-      {/* ==================================================================== */}
-      {detailTask && (
-        <div className="fixed inset-0 bg-slate-950/60 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-[11px] font-bold text-amber-400">
-                  {detailTask.stage} • {detailTask.area}
-                </p>
-                <h2 className="font-extrabold text-base truncate">{detailTask.title}</h2>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  onClick={() => {
-                    setDetailTaskId(null);
-                    openEditTask(detailTask);
-                  }}
-                  className="text-slate-300 hover:text-white p-1"
-                >
-                  <Edit3 size={18} />
-                </button>
-                <button
-                  onClick={() =>
-                    setConfirmDelete({ type: 'task', id: detailTask.id, label: detailTask.title })
-                  }
-                  className="text-red-400 hover:text-red-300 p-1"
-                >
-                  <Trash2 size={18} />
-                </button>
-                <button onClick={() => setDetailTaskId(null)} className="text-slate-300 hover:text-white p-1">
-                  <X size={20} />
-                </button>
-              </div>
-            </div>
-
-            <div className="p-5 space-y-5 overflow-y-auto">
-              {/* Quick Status Switcher */}
-              <div className="grid grid-cols-3 gap-2">
-                {STATUSES.map((st) => {
-                  const active = detailTask.status === st;
-                  return (
-                    <button
-                      key={st}
-                      onClick={() => updateTaskStatus(detailTask.id, st)}
-                      className="py-2 rounded-xl border text-xs font-bold transition"
-                      style={{
-                        backgroundColor: active ? STATUS_COLORS[st].bg : '#FFFFFF',
-                        borderColor: active ? STATUS_COLORS[st].dot : '#CBD5E1',
-                        color: active ? STATUS_COLORS[st].text : '#64748B',
-                      }}
-                    >
-                      {st}
-                    </button>
                   );
                 })}
               </div>
-
-              {/* Materials */}
-              {(() => {
-                const isLeftover = detailTask.status === 'Completed';
-                const field = isLeftover ? 'leftoverMaterials' : 'materials';
-                const list = detailTask[field] || [];
-                return (
-                  <div
-                    className={`rounded-xl border p-3.5 space-y-2.5 ${
-                      isLeftover ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'
-                    }`}
-                  >
-                    <p
-                      className={`text-xs font-extrabold uppercase ${
-                        isLeftover ? 'text-emerald-800' : 'text-amber-800'
-                      }`}
-                    >
-                      {isLeftover ? 'Leftover Materials' : 'Required Materials'}
-                    </p>
-                    {list.map((m) => (
-                      <div
-                        key={m.id}
-                        className="bg-white rounded-lg px-3 py-1.5 flex items-center justify-between text-xs"
-                      >
-                        <span>
-                          <span className="font-bold">{m.type}</span>
-                          {m.size ? ` • ${m.size}` : ''} • {m.quantity}
-                        </span>
-                        <button
-                          onClick={() => removeMaterialFromDetail(detailTask.id, field, m.id)}
-                          className="text-slate-400 hover:text-red-500"
-                        >
-                          <X size={14} />
-                        </button>
-                      </div>
-                    ))}
-                    <div className="flex gap-1.5">
-                      <input
-                        value={detailMatInput.type}
-                        onChange={(e) => setDetailMatInput((p) => ({ ...p, type: e.target.value }))}
-                        placeholder="Type"
-                        className="flex-[2] bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
-                      />
-                      <input
-                        value={detailMatInput.size}
-                        onChange={(e) => setDetailMatInput((p) => ({ ...p, size: e.target.value }))}
-                        placeholder="Size"
-                        className="flex-1 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
-                      />
-                      <input
-                        value={detailMatInput.quantity}
-                        onChange={(e) => setDetailMatInput((p) => ({ ...p, quantity: e.target.value }))}
-                        placeholder="Qty"
-                        className="flex-1 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
-                      />
-                      <button
-                        onClick={() => addMaterialToDetail(detailTask)}
-                        className="bg-slate-900 text-white px-2.5 rounded-lg"
-                      >
-                        <Plus size={16} />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Photos */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <p className="text-xs font-extrabold text-slate-600 uppercase">
-                    Photos ({(detailTask.photos || []).length})
-                  </p>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => cameraFileRef.current?.click()}
-                      className="inline-flex items-center gap-1 bg-white border border-slate-300 text-xs font-bold px-2.5 py-1.5 rounded-lg hover:bg-slate-50"
-                    >
-                      <Camera size={14} /> Camera
-                    </button>
-                    <button
-                      onClick={() => galleryFileRef.current?.click()}
-                      className="inline-flex items-center gap-1 bg-white border border-slate-300 text-xs font-bold px-2.5 py-1.5 rounded-lg hover:bg-slate-50"
-                    >
-                      <ImageIcon size={14} /> Library
-                    </button>
-                  </div>
-                </div>
-                {(detailTask.photos || []).length > 0 && (
-                  <div className="flex gap-2 overflow-x-auto pb-1">
-                    {detailTask.photos.map((ph) => (
-                      <img
-                        key={ph.id}
-                        src={ph.uri}
-                        alt="Task attachment"
-                        className="w-24 h-24 rounded-xl object-cover border border-slate-200 shrink-0"
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Team Comments */}
-              <div>
-                <p className="text-xs font-extrabold text-slate-600 uppercase mb-2">
-                  Team Comments ({(detailTask.comments || []).length})
-                </p>
-                <div className="space-y-2 mb-2.5">
-                  {(detailTask.comments || []).map((c) => (
-                    <div key={c.id} className="bg-slate-50 rounded-xl p-2.5 text-xs">
-                      <div className="flex justify-between mb-0.5">
-                        <span className="font-extrabold text-slate-900">{c.author}</span>
-                        <span className="text-[10px] text-slate-400">{c.createdAt}</span>
-                      </div>
-                      <p className="text-slate-700">{c.text}</p>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    value={commentInput}
-                    onChange={(e) => setCommentInput(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && addCommentToDetail()}
-                    placeholder="Write an update..."
-                    className="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs"
-                  />
-                  <button
-                    onClick={addCommentToDetail}
-                    className="bg-slate-900 text-white w-9 h-9 rounded-lg flex items-center justify-center"
-                  >
-                    <Send size={15} />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================================================================== */}
-      {/* MODAL: ADD BLUEPRINT SHORTCUT */}
-      {/* ==================================================================== */}
-      {showAddPinModal && (
-        <div className="fixed inset-0 bg-slate-950/60 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl">
-            <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between">
-              <h2 className="font-extrabold text-base">Add Blueprint Shortcut</h2>
-              <button onClick={() => setShowAddPinModal(false)} className="text-slate-300 hover:text-white">
-                <X size={20} />
-              </button>
-            </div>
-            <div className="p-5 space-y-3">
-              <input
-                value={newPinForm.area}
-                onChange={(e) => setNewPinForm((p) => ({ ...p, area: e.target.value }))}
-                placeholder="Room / Area (e.g., Room 301)"
-                className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm"
-              />
-              <input
-                value={newPinForm.label}
-                onChange={(e) => setNewPinForm((p) => ({ ...p, label: e.target.value }))}
-                placeholder="Shortcut label (optional)"
-                className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm"
-              />
-              <button
-                onClick={handleAddPin}
-                className="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm py-2.5 rounded-xl"
-              >
-                Save Shortcut
-              </button>
             </div>
           </div>
         </div>

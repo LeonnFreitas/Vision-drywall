@@ -6,6 +6,7 @@
 // - Dynamic Categories (add/delete stages with color picker)
 // - Kanban Task Board with top "+ New Task" button only
 // - Materials Control Tab (To Order, On Jobsite, Leftover) with Cards / List view
+// - Quick - / + quantity controls everywhere to deduct used materials
 // - Photo upload (iPad camera/gallery), Comments, To-Do Lists & Reports
 // - Firebase Cloud Sync (optional) with automatic localStorage persistence
 // ============================================================================
@@ -33,6 +34,7 @@ import {
   CheckSquare,
   BarChart3,
   Plus,
+  Minus,
   Search,
   MapPin,
   Package,
@@ -140,7 +142,7 @@ const writeStorage = (key, value) => {
 };
 
 // ============================================================================
-// MATERIAL MATCHING & QUANTITY SUMMING HELPERS
+// MATERIAL MATCHING & QUANTITY SUMMING / DEDUCTING HELPERS
 // ============================================================================
 const normalizeKey = (str) => String(str || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
@@ -152,12 +154,15 @@ const parseQtyParts = (raw) => {
   return { num: Number.isNaN(num) ? 1 : num, unit: match[2].trim() };
 };
 
+const formatQty = (num, unit) => {
+  const rounded = Math.max(0, Math.round(num * 100) / 100);
+  return unit ? `${rounded} ${unit}` : String(rounded);
+};
+
 const sumQuantities = (q1, q2) => {
   const a = parseQtyParts(q1);
   const b = parseQtyParts(q2);
-  const total = Math.round((a.num + b.num) * 100) / 100;
-  const unit = a.unit || b.unit;
-  return unit ? `${total} ${unit}` : String(total);
+  return formatQty(a.num + b.num, a.unit || b.unit);
 };
 
 // Merges a new material into a list: if same type + size exists, sums quantity
@@ -789,6 +794,71 @@ export default function App() {
     ],
     []
   );
+
+  // ============================================================================
+  // HANDLERS: QUANTITY ADJUST (- / +)
+  // ============================================================================
+  const adjustFormMaterialQty = (field, matId, delta) => {
+    setTaskForm((prev) => ({
+      ...prev,
+      [field]: (prev[field] || []).map((m) => {
+        if (m.id !== matId) return m;
+        const { num, unit } = parseQtyParts(m.quantity);
+        return { ...m, quantity: formatQty(num + delta, unit) };
+      }),
+    }));
+  };
+
+  const adjustDetailMaterialQty = (taskId, field, matId, delta) => {
+    const task = tasks.find((t) => t.id === taskId);
+    if (!task) return;
+    let nextLabel = '';
+    const nextList = (task[field] || []).map((m) => {
+      if (m.id !== matId) return m;
+      const { num, unit } = parseQtyParts(m.quantity);
+      const nextQty = formatQty(num + delta, unit);
+      nextLabel = `${m.type}: ${nextQty}`;
+      return { ...m, quantity: nextQty };
+    });
+    const updated = { ...task, [field]: nextList };
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+    syncDoc('vd_tasks', updated);
+    if (nextLabel) showToast(nextLabel);
+  };
+
+  const adjustVariantQty = (variant, delta) => {
+    if (!variant?.entries?.length) return;
+    let target = variant.entries[0];
+    if (delta < 0) {
+      const withStock = variant.entries.find((e) => parseQtyParts(e.quantity).num > 0);
+      if (!withStock) {
+        showToast('Quantity is already 0');
+        return;
+      }
+      target = withStock;
+    }
+
+    const { num, unit } = parseQtyParts(target.quantity);
+    const nextQty = formatQty(num + delta, unit);
+
+    if (target.source === 'manual') {
+      const existing = manualMaterials.find((m) => m.id === target.id);
+      if (!existing) return;
+      const updated = { ...existing, quantity: nextQty };
+      setManualMaterials((prev) => prev.map((m) => (m.id === target.id ? updated : m)));
+      syncDoc('vd_materials', updated);
+    } else {
+      const task = tasks.find((t) => t.id === target.taskId);
+      if (!task) return;
+      const nextList = (task[target.taskField] || []).map((m) =>
+        m.id === target.matId ? { ...m, quantity: nextQty } : m
+      );
+      const updated = { ...task, [target.taskField]: nextList };
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
+      syncDoc('vd_tasks', updated);
+    }
+    showToast(`${delta < 0 ? 'Used 1' : 'Added 1'} • ${target.type} (${nextQty})`);
+  };
 
   // ============================================================================
   // HANDLERS: TASKS & MATERIALS
@@ -1477,7 +1547,7 @@ export default function App() {
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">Material Control</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Track To Order, On Jobsite & Leftover — auto-linked to every task&apos;s required materials
+            Track To Order, On Jobsite & Leftover — use − / + to deduct materials as used
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -1627,14 +1697,33 @@ export default function App() {
                       key={variant.id}
                       className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2"
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2 min-w-0">
                           <span className="text-xs font-extrabold text-slate-900 bg-white border border-slate-200 px-2 py-0.5 rounded-md">
                             {variant.size || 'Standard'}
                           </span>
-                          <span className="text-xs font-extrabold text-[#335DFF]">
-                            {variant.totalQty}
-                          </span>
+                          {/* Quick - / + Stepper to deduct used quantities */}
+                          <div className="inline-flex items-center bg-white border border-slate-200 rounded-lg overflow-hidden shadow-sm">
+                            <button
+                              type="button"
+                              onClick={() => adjustVariantQty(variant, -1)}
+                              className="px-2 py-1 text-red-600 hover:bg-red-50 transition"
+                              title="Decrease used quantity (-1)"
+                            >
+                              <Minus size={12} />
+                            </button>
+                            <span className="px-2 text-xs font-extrabold text-[#335DFF] whitespace-nowrap">
+                              {variant.totalQty}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => adjustVariantQty(variant, 1)}
+                              className="px-2 py-1 text-emerald-600 hover:bg-emerald-50 transition"
+                              title="Increase quantity (+1)"
+                            >
+                              <Plus size={12} />
+                            </button>
+                          </div>
                           <span
                             className="text-[10px] font-extrabold px-2 py-0.5 rounded-full"
                             style={{ backgroundColor: meta.bg, color: meta.text }}
@@ -1753,17 +1842,37 @@ export default function App() {
                     <td className="px-4 py-3 font-extrabold text-slate-900 whitespace-nowrap">
                       {group.name}
                     </td>
-                    <td className="px-3 py-3 space-y-1">
+                    <td className="px-3 py-3 space-y-1.5">
                       {group.variants.map((v) => (
                         <div key={v.id} className="flex items-center gap-2 whitespace-nowrap">
                           <span className="font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">
                             {v.size || 'Standard'}
                           </span>
-                          <span className="font-extrabold text-[#335DFF]">{v.totalQty}</span>
+                          <div className="inline-flex items-center bg-white border border-slate-200 rounded-lg overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => adjustVariantQty(v, -1)}
+                              className="px-1.5 py-0.5 text-red-600 hover:bg-red-50 transition"
+                              title="Decrease (-1)"
+                            >
+                              <Minus size={11} />
+                            </button>
+                            <span className="px-2 font-extrabold text-[#335DFF]">
+                              {v.totalQty}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => adjustVariantQty(v, 1)}
+                              className="px-1.5 py-0.5 text-emerald-600 hover:bg-emerald-50 transition"
+                              title="Increase (+1)"
+                            >
+                              <Plus size={11} />
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </td>
-                    <td className="px-3 py-3 space-y-1">
+                    <td className="px-3 py-3 space-y-1.5">
                       {group.variants.map((v) => {
                         const meta = MATERIAL_META[v.category] || MATERIAL_META['To Order'];
                         return (
@@ -1788,7 +1897,7 @@ export default function App() {
                         );
                       })}
                     </td>
-                    <td className="px-3 py-3 space-y-1">
+                    <td className="px-3 py-3 space-y-1.5">
                       {group.variants.map((v) => (
                         <div key={v.id} className="flex flex-wrap gap-1">
                           {v.entries.map((entry) =>
@@ -2629,23 +2738,46 @@ export default function App() {
                         {list.map((m) => (
                           <div
                             key={m.id}
-                            className="flex items-center justify-between bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs"
+                            className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs"
                           >
-                            <span>
-                              <strong>{m.type}</strong> {m.size ? `• ${m.size}` : ''} • {m.quantity}
+                            <span className="font-semibold text-slate-800">
+                              <strong>{m.type}</strong> {m.size ? `• ${m.size}` : ''}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setTaskForm((prev) => ({
-                                  ...prev,
-                                  [field]: (prev[field] || []).filter((x) => x.id !== m.id),
-                                }))
-                              }
-                              className="text-slate-400 hover:text-red-500"
-                            >
-                              <X size={14} />
-                            </button>
+                            <div className="flex items-center gap-2">
+                              <div className="inline-flex items-center bg-slate-50 border border-slate-200 rounded-lg overflow-hidden">
+                                <button
+                                  type="button"
+                                  onClick={() => adjustFormMaterialQty(field, m.id, -1)}
+                                  className="px-1.5 py-0.5 text-red-600 hover:bg-red-50 transition"
+                                  title="Decrease (-1)"
+                                >
+                                  <Minus size={11} />
+                                </button>
+                                <span className="px-2 font-extrabold text-[#335DFF]">
+                                  {m.quantity}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => adjustFormMaterialQty(field, m.id, 1)}
+                                  className="px-1.5 py-0.5 text-emerald-600 hover:bg-emerald-50 transition"
+                                  title="Increase (+1)"
+                                >
+                                  <Plus size={11} />
+                                </button>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTaskForm((prev) => ({
+                                    ...prev,
+                                    [field]: (prev[field] || []).filter((x) => x.id !== m.id),
+                                  }))
+                                }
+                                className="text-slate-400 hover:text-red-500"
+                              >
+                                <X size={14} />
+                              </button>
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -2819,22 +2951,45 @@ export default function App() {
                     {list.map((m) => (
                       <div
                         key={m.id}
-                        className="flex items-center justify-between bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                        className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs"
                       >
                         <span>
-                          <strong>{m.type}</strong> {m.size ? `• ${m.size}` : ''} • {m.quantity}
+                          <strong>{m.type}</strong> {m.size ? `• ${m.size}` : ''}
                           {m.status && (
                             <span className="ml-2 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
                               {m.status}
                             </span>
                           )}
                         </span>
-                        <button
-                          onClick={() => removeMaterialFromDetail(detailTask.id, field, m.id)}
-                          className="text-slate-400 hover:text-red-500"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <div className="inline-flex items-center bg-slate-50 border border-slate-200 rounded-lg overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => adjustDetailMaterialQty(detailTask.id, field, m.id, -1)}
+                              className="px-2 py-1 text-red-600 hover:bg-red-50 transition"
+                              title="Decrease used quantity (-1)"
+                            >
+                              <Minus size={12} />
+                            </button>
+                            <span className="px-2 font-extrabold text-[#335DFF]">
+                              {m.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => adjustDetailMaterialQty(detailTask.id, field, m.id, 1)}
+                              className="px-2 py-1 text-emerald-600 hover:bg-emerald-50 transition"
+                              title="Increase quantity (+1)"
+                            >
+                              <Plus size={12} />
+                            </button>
+                          </div>
+                          <button
+                            onClick={() => removeMaterialFromDetail(detailTask.id, field, m.id)}
+                            className="text-slate-400 hover:text-red-500"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       </div>
                     ))}
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">

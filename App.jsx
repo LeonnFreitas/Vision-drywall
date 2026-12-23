@@ -3,9 +3,9 @@
 // Features:
 // - Official Vision Drywall logo & brand blue (#335DFF)
 // - Fixed iPad sidebar navigation & split-view Blueprints workspace
-// - 6 Interior Finish stages (Layout, Metal Frame, Insulation, Drywall, Fire Tape, Fire Caulking)
-// - Kanban Task Board with "+ Add task" buttons in every column
-// - Required Materials (Ready to Start / In Progress) & Leftover Materials (Completed)
+// - Dynamic Categories (add/delete stages with color picker)
+// - Kanban Task Board with top "+ New Task" button
+// - Materials Control Tab (To Order, On Jobsite, Leftover, Supply) auto-synced with Tasks
 // - Photo upload (iPad camera/gallery), Comments, To-Do Lists & Reports
 // - Firebase Cloud Sync (optional) with automatic localStorage persistence
 // ============================================================================
@@ -36,6 +36,7 @@ import {
   Search,
   MapPin,
   Package,
+  ShoppingCart,
   Camera,
   MessageSquare,
   Trash2,
@@ -50,6 +51,7 @@ import {
   CheckSquare2,
   Wifi,
   WifiOff,
+  Wrench,
 } from 'lucide-react';
 
 // ============================================================================
@@ -88,7 +90,6 @@ storageBucket: "vision-drywall-81a86.firebasestorage.app",
 messagingSenderId: "871173867342",
 appId: "1:871173867342:web:...",
 };
-
 let firebaseConfig = MANUAL_FIREBASE_CONFIG;
 try {
   if (typeof __firebase_config !== 'undefined' && __firebase_config) {
@@ -118,6 +119,7 @@ const STORAGE_KEYS = {
   todos: 'vision_drywall_ipad_todos_v1',
   pins: 'vision_drywall_ipad_pins_v1',
   stages: 'vision_drywall_ipad_stages_v1',
+  materials: 'vision_drywall_ipad_materials_v1',
   userName: 'vision_drywall_ipad_user_v1',
 };
 
@@ -139,7 +141,7 @@ const writeStorage = (key, value) => {
 };
 
 // ============================================================================
-// DOMAIN CONSTANTS (INTERIOR FINISH)
+// DOMAIN CONSTANTS (INTERIOR FINISH & MATERIAL CONTROL)
 // ============================================================================
 const DEFAULT_STAGES = [
   { id: 'layout', name: 'Layout', color: '#6366F1' },
@@ -177,6 +179,43 @@ const PRIORITY_COLORS = {
   High: { bg: '#FEE2E2', text: '#B91C1C' },
 };
 
+const MATERIAL_CATEGORIES = ['To Order', 'On Jobsite', 'Leftover', 'Supply'];
+
+const MATERIAL_META = {
+  'To Order': {
+    label: 'To Order',
+    sub: 'Needs to be ordered',
+    bg: '#FEF3C7',
+    text: '#92400E',
+    border: '#FDE68A',
+    dot: '#F59E0B',
+  },
+  'On Jobsite': {
+    label: 'On Jobsite',
+    sub: 'Delivered on site',
+    bg: '#DBEAFE',
+    text: '#1E40AF',
+    border: '#BFDBFE',
+    dot: '#335DFF',
+  },
+  Leftover: {
+    label: 'Leftover',
+    sub: 'Surplus from completed tasks',
+    bg: '#D1FAE5',
+    text: '#065F46',
+    border: '#A7F3D0',
+    dot: '#10B981',
+  },
+  Supply: {
+    label: 'Supply',
+    sub: 'Consumables & hardware',
+    bg: '#F1F5F9',
+    text: '#334155',
+    border: '#CBD5E1',
+    dot: '#64748B',
+  },
+};
+
 const DEFAULT_BLUEPRINT_ROOMS = [
   { id: 'room-301', label: 'ROOM 301', subtitle: '515 sq ft • Office', x: 5, y: 8, w: 28, h: 35 },
   { id: 'room-302', label: 'ROOM 302', subtitle: '560 sq ft • Conference', x: 36, y: 8, w: 28, h: 35 },
@@ -204,7 +243,7 @@ const INITIAL_TASKS = [
     dueDate: '2026-12-28',
     notes: 'Side A cleared by superintendent. Double check door frames.',
     materials: [
-      { id: 'm1', type: 'Drywall - 5/8 type X', size: "10'", quantity: '10 sheets' },
+      { id: 'm1', type: 'Drywall - 5/8 type X', size: "10'", quantity: '10 sheets', status: 'To Order' },
     ],
     leftoverMaterials: [],
     photos: [],
@@ -228,7 +267,7 @@ const INITIAL_TASKS = [
     dueDate: '2026-12-24',
     notes: '16" O.C. spacing with backing for TV mounts.',
     materials: [
-      { id: 'm2', type: 'Metal Frame - 3 5/8 gauge 20', size: "8'", quantity: '20 pcs' },
+      { id: 'm2', type: 'Metal Frame - 3 5/8 gauge 20', size: "8'", quantity: '20 pcs', status: 'On Jobsite' },
     ],
     leftoverMaterials: [],
     photos: [],
@@ -262,11 +301,32 @@ const INITIAL_TASKS = [
     dueDate: '2026-12-29',
     notes: 'Use UL-approved intumescent firestop sealant.',
     materials: [
-      { id: 'm3', type: 'Firestop Sealant Tubes', size: '20 oz', quantity: '6 tubes' },
+      { id: 'm3', type: 'Firestop Sealant Tubes', size: '20 oz', quantity: '6 tubes', status: 'To Order' },
     ],
     leftoverMaterials: [],
     photos: [],
     comments: [],
+  },
+];
+
+const INITIAL_MANUAL_MATERIALS = [
+  {
+    id: 'mm-1',
+    type: 'Drywall Screws - Fine Thread',
+    size: '1-1/4"',
+    quantity: '4 boxes',
+    category: 'Supply',
+    location: 'Jobsite Storage',
+    notes: 'Keep dry near main corridor cart.',
+  },
+  {
+    id: 'mm-2',
+    type: 'Joint Compound (All Purpose)',
+    size: '28 lb bucket',
+    quantity: '6 buckets',
+    category: 'On Jobsite',
+    location: '3rd Floor Staging',
+    notes: 'Ready for taping crew.',
   },
 ];
 
@@ -296,7 +356,7 @@ const INITIAL_TODOS = [
 // MAIN COMPONENT
 // ============================================================================
 export default function App() {
-  const [activeTab, setActiveTab] = useState('dashboard'); // dashboard | tasks | blueprints | todos | reports
+  const [activeTab, setActiveTab] = useState('dashboard'); // dashboard | tasks | materials | blueprints | todos | reports
 
   // Firebase Auth & Sync State
   const [user, setUser] = useState(null);
@@ -304,6 +364,9 @@ export default function App() {
 
   // Persisted State
   const [tasks, setTasks] = useState(() => readStorage(STORAGE_KEYS.tasks, INITIAL_TASKS));
+  const [manualMaterials, setManualMaterials] = useState(() =>
+    readStorage(STORAGE_KEYS.materials, INITIAL_MANUAL_MATERIALS)
+  );
   const [todos, setTodos] = useState(() => readStorage(STORAGE_KEYS.todos, INITIAL_TODOS));
   const [pins, setPins] = useState(() => readStorage(STORAGE_KEYS.pins, INITIAL_PINS));
   const [stageItems, setStageItems] = useState(() => {
@@ -327,6 +390,20 @@ export default function App() {
   const [showCategoriesModal, setShowCategoriesModal] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryColor, setNewCategoryColor] = useState('#335DFF');
+
+  // Materials Control Tab State
+  const [materialFilter, setMaterialFilter] = useState('All'); // All | To Order | On Jobsite | Leftover | Supply
+  const [materialSearch, setMaterialSearch] = useState('');
+  const [showMaterialModal, setShowMaterialModal] = useState(false);
+  const [editingMaterialId, setEditingMaterialId] = useState(null);
+  const [materialForm, setMaterialForm] = useState({
+    type: '',
+    size: '',
+    quantity: '',
+    category: 'To Order',
+    location: '',
+    notes: '',
+  });
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -375,6 +452,7 @@ export default function App() {
 
   // Save to localStorage whenever data changes
   useEffect(() => writeStorage(STORAGE_KEYS.tasks, tasks), [tasks]);
+  useEffect(() => writeStorage(STORAGE_KEYS.materials, manualMaterials), [manualMaterials]);
   useEffect(() => writeStorage(STORAGE_KEYS.todos, todos), [todos]);
   useEffect(() => writeStorage(STORAGE_KEYS.pins, pins), [pins]);
   useEffect(() => writeStorage(STORAGE_KEYS.stages, stageItems), [stageItems]);
@@ -416,6 +494,17 @@ export default function App() {
       (err) => console.error('Sync tasks error:', err)
     );
 
+    const unsubMaterials = onSnapshot(
+      colPath('vd_materials'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (b.id || '').localeCompare(a.id || ''));
+        if (list.length > 0) setManualMaterials(list);
+      },
+      (err) => console.error('Sync materials error:', err)
+    );
+
     const unsubTodos = onSnapshot(
       colPath('vd_todos'),
       (snap) => {
@@ -447,6 +536,7 @@ export default function App() {
 
     return () => {
       unsubTasks();
+      unsubMaterials();
       unsubTodos();
       unsubPins();
       unsubStages();
@@ -477,8 +567,95 @@ export default function App() {
   };
 
   // ============================================================================
-  // DERIVED METRICS
+  // DERIVED METRICS & UNIFIED MATERIALS LIST (TASKS <-> MATERIALS TAB)
   // ============================================================================
+  const unifiedMaterials = useMemo(() => {
+    const list = [];
+
+    // 1. Standalone manual inventory items
+    manualMaterials.forEach((m) => {
+      list.push({
+        id: m.id,
+        source: 'manual',
+        type: m.type,
+        size: m.size || '',
+        quantity: m.quantity || '',
+        category: MATERIAL_CATEGORIES.includes(m.category) ? m.category : 'To Order',
+        location: m.location || '',
+        notes: m.notes || '',
+      });
+    });
+
+    // 2. Auto-connected items from every Task (Required & Leftover)
+    tasks.forEach((t) => {
+      (t.materials || []).forEach((m) => {
+        const cat =
+          m.status && MATERIAL_CATEGORIES.includes(m.status) ? m.status : 'To Order';
+        list.push({
+          id: `${t.id}__materials__${m.id}`,
+          source: 'task',
+          taskId: t.id,
+          taskField: 'materials',
+          matId: m.id,
+          taskTitle: t.title,
+          taskArea: t.area,
+          taskStage: t.stage,
+          taskStatus: t.status,
+          type: m.type,
+          size: m.size || '',
+          quantity: m.quantity || '',
+          category: cat,
+          location: t.area || '',
+          notes: '',
+        });
+      });
+
+      (t.leftoverMaterials || []).forEach((m) => {
+        const cat =
+          m.status && MATERIAL_CATEGORIES.includes(m.status) ? m.status : 'Leftover';
+        list.push({
+          id: `${t.id}__leftoverMaterials__${m.id}`,
+          source: 'task',
+          taskId: t.id,
+          taskField: 'leftoverMaterials',
+          matId: m.id,
+          taskTitle: t.title,
+          taskArea: t.area,
+          taskStage: t.stage,
+          taskStatus: t.status,
+          type: m.type,
+          size: m.size || '',
+          quantity: m.quantity || '',
+          category: cat,
+          location: t.area || '',
+          notes: '',
+        });
+      });
+    });
+
+    return list;
+  }, [manualMaterials, tasks]);
+
+  const materialCounts = useMemo(() => {
+    const counts = { All: unifiedMaterials.length };
+    MATERIAL_CATEGORIES.forEach((cat) => {
+      counts[cat] = unifiedMaterials.filter((m) => m.category === cat).length;
+    });
+    return counts;
+  }, [unifiedMaterials]);
+
+  const filteredMaterials = useMemo(() => {
+    const q = materialSearch.trim().toLowerCase();
+    return unifiedMaterials.filter((m) => {
+      if (materialFilter !== 'All' && m.category !== materialFilter) return false;
+      if (q) {
+        const hay = `${m.type} ${m.size} ${m.quantity} ${m.location} ${m.taskTitle || ''} ${m.taskStage || ''} ${m.notes || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [unifiedMaterials, materialFilter, materialSearch]);
+
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return tasks.filter((t) => {
@@ -515,7 +692,6 @@ export default function App() {
     return { total, ready, inProgress, completed, pct, byStage };
   }, [tasks, STAGES]);
 
-
   const detailTask = useMemo(
     () => tasks.find((t) => t.id === detailTaskId) || null,
     [tasks, detailTaskId]
@@ -532,6 +708,101 @@ export default function App() {
       (t) => (t.area || '').toLowerCase() === (selectedPin.area || '').toLowerCase()
     );
   }, [tasks, selectedPin]);
+
+  // ============================================================================
+  // MATERIAL CONTROL ACTIONS (MANUAL + LINKED TASK SYNC)
+  // ============================================================================
+  const openNewMaterialModal = (defaultCategory = 'To Order') => {
+    setEditingMaterialId(null);
+    setMaterialForm({
+      type: '',
+      size: '',
+      quantity: '',
+      category: defaultCategory,
+      location: '',
+      notes: '',
+    });
+    setShowMaterialModal(true);
+  };
+
+  const openEditMaterialModal = (item) => {
+    setEditingMaterialId(item.id);
+    setMaterialForm({
+      type: item.type || '',
+      size: item.size || '',
+      quantity: item.quantity || '',
+      category: item.category || 'To Order',
+      location: item.location || '',
+      notes: item.notes || '',
+    });
+    setShowMaterialModal(true);
+  };
+
+  const handleSaveManualMaterial = () => {
+    if (!materialForm.type.trim() || !materialForm.quantity.trim()) {
+      showToast('Enter material name and quantity');
+      return;
+    }
+    if (editingMaterialId) {
+      const updated = {
+        id: editingMaterialId,
+        type: materialForm.type.trim(),
+        size: materialForm.size.trim(),
+        quantity: materialForm.quantity.trim(),
+        category: materialForm.category,
+        location: materialForm.location.trim(),
+        notes: materialForm.notes.trim(),
+      };
+      setManualMaterials((prev) =>
+        prev.map((m) => (m.id === editingMaterialId ? updated : m))
+      );
+      syncDoc('vd_materials', updated);
+      showToast('Material updated');
+    } else {
+      const newItem = {
+        id: `mm-${Date.now()}`,
+        type: materialForm.type.trim(),
+        size: materialForm.size.trim(),
+        quantity: materialForm.quantity.trim(),
+        category: materialForm.category,
+        location: materialForm.location.trim(),
+        notes: materialForm.notes.trim(),
+      };
+      setManualMaterials((prev) => [newItem, ...prev]);
+      syncDoc('vd_materials', newItem);
+      showToast('Material added');
+    }
+    setShowMaterialModal(false);
+  };
+
+  const handleMoveMaterialCategory = (item, newCategory) => {
+    if (item.category === newCategory) return;
+
+    if (item.source === 'manual') {
+      setManualMaterials((prev) =>
+        prev.map((m) => {
+          if (m.id !== item.id) return m;
+          const updated = { ...m, category: newCategory };
+          syncDoc('vd_materials', updated);
+          return updated;
+        })
+      );
+    } else {
+      // Update inside the linked task so Tasks & Materials stay 100% synced
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== item.taskId) return t;
+          const updatedList = (t[item.taskField] || []).map((m) =>
+            m.id === item.matId ? { ...m, status: newCategory } : m
+          );
+          const updatedTask = { ...t, [item.taskField]: updatedList };
+          syncDoc('vd_tasks', updatedTask);
+          return updatedTask;
+        })
+      );
+    }
+    showToast(`Moved to ${newCategory}`);
+  };
 
   // ============================================================================
   // CATEGORY (STAGE) ACTIONS
@@ -572,7 +843,11 @@ export default function App() {
   // ============================================================================
   // TASK ACTIONS
   // ============================================================================
-  const openNewTask = (defaultStatus = 'Ready to Start', defaultStage = STAGES[0] || 'Drywall', defaultArea = '') => {
+  const openNewTask = (
+    defaultStatus = 'Ready to Start',
+    defaultStage = STAGES[0] || 'Drywall',
+    defaultArea = ''
+  ) => {
     setEditingTaskId(null);
     setTaskForm({
       title: '',
@@ -640,6 +915,7 @@ export default function App() {
       type: matInput.type.trim(),
       size: matInput.size.trim(),
       quantity: matInput.quantity.trim(),
+      status: isLeftover ? 'Leftover' : 'To Order',
     };
     setTaskForm((prev) => ({ ...prev, [field]: [...(prev[field] || []), item] }));
     setMatInput({ type: '', size: '', quantity: '' });
@@ -654,6 +930,7 @@ export default function App() {
       type: detailMatInput.type.trim(),
       size: detailMatInput.size.trim(),
       quantity: detailMatInput.quantity.trim(),
+      status: isLeftover ? 'Leftover' : 'To Order',
     };
     setTasks((prev) =>
       prev.map((t) => {
@@ -664,7 +941,7 @@ export default function App() {
       })
     );
     setDetailMatInput({ type: '', size: '', quantity: '' });
-    showToast(isLeftover ? 'Leftover added' : 'Material added');
+    showToast(isLeftover ? 'Leftover added to Materials' : 'Required material added to Materials');
   };
 
   const removeMaterialFromDetail = (taskId, field, matId) => {
@@ -821,6 +1098,13 @@ export default function App() {
       setPins((prev) => prev.filter((p) => p.id !== confirmDelete.id));
       removeCloudDoc('vd_pins', confirmDelete.id);
       showToast('Shortcut removed');
+    } else if (confirmDelete.type === 'manualMaterial') {
+      setManualMaterials((prev) => prev.filter((m) => m.id !== confirmDelete.id));
+      removeCloudDoc('vd_materials', confirmDelete.id);
+      showToast('Material removed');
+    } else if (confirmDelete.type === 'taskMaterial') {
+      removeMaterialFromDetail(confirmDelete.taskId, confirmDelete.taskField, confirmDelete.matId);
+      showToast('Material removed from task');
     }
     setConfirmDelete(null);
   };
@@ -831,6 +1115,7 @@ export default function App() {
   const navItems = [
     { id: 'dashboard', label: 'Overview', icon: LayoutGrid },
     { id: 'tasks', label: 'Tasks', icon: Layers },
+    { id: 'materials', label: 'Materials', icon: Package },
     { id: 'blueprints', label: 'Blueprints', icon: MapIcon },
     { id: 'todos', label: 'To-Do Lists', icon: CheckSquare },
     { id: 'reports', label: 'Reports', icon: BarChart3 },
@@ -875,11 +1160,19 @@ export default function App() {
           <p className="text-3xl font-extrabold text-[#335DFF] mt-1.5">{stats.inProgress}</p>
           <p className="text-xs text-slate-400 mt-1">active on site</p>
         </div>
-        <div className="bg-white rounded-xl p-4 border border-slate-200">
-          <p className="text-xs font-semibold text-slate-500">Completed</p>
-          <p className="text-3xl font-extrabold text-emerald-600 mt-1.5">{stats.completed}</p>
-          <p className="text-xs text-slate-400 mt-1">done</p>
-        </div>
+        <button
+          onClick={() => {
+            setMaterialFilter('To Order');
+            setActiveTab('materials');
+          }}
+          className="text-left bg-white rounded-xl p-4 border border-slate-200 hover:border-amber-400 transition"
+        >
+          <p className="text-xs font-semibold text-slate-500">Materials to Order</p>
+          <p className="text-3xl font-extrabold text-amber-600 mt-1.5">
+            {materialCounts['To Order'] || 0}
+          </p>
+          <p className="text-xs text-slate-400 mt-1">tap to manage</p>
+        </button>
       </div>
 
       {/* Stage Progress */}
@@ -1089,6 +1382,208 @@ export default function App() {
   );
 
   // ============================================================================
+  // RENDER: MATERIALS CONTROL TAB (TO ORDER, ON JOBSITE, LEFTOVER, SUPPLY)
+  // ============================================================================
+  const renderMaterials = () => (
+    <div className="flex flex-col h-full p-5 md:p-6 overflow-y-auto">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div>
+          <h1 className="text-2xl font-extrabold text-slate-900">Material Control</h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Track To Order, On Jobsite, Leftover & Supply — auto-linked to every task&apos;s required materials
+          </p>
+        </div>
+        <button
+          onClick={() => openNewMaterialModal(materialFilter === 'All' ? 'To Order' : materialFilter)}
+          className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-sm px-4 py-2.5 rounded-xl transition shadow-sm"
+        >
+          <Plus size={18} /> Add Material
+        </button>
+      </div>
+
+      {/* KPI Summary Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+        {MATERIAL_CATEGORIES.map((cat) => {
+          const meta = MATERIAL_META[cat];
+          const active = materialFilter === cat;
+          const Icon =
+            cat === 'To Order'
+              ? ShoppingCart
+              : cat === 'Supply'
+              ? Wrench
+              : Package;
+          return (
+            <button
+              key={cat}
+              onClick={() => setMaterialFilter(active ? 'All' : cat)}
+              className={`text-left bg-white rounded-2xl p-4 border transition ${
+                active
+                  ? 'border-[#335DFF] ring-2 ring-[#335DFF]/20 shadow-sm'
+                  : 'border-slate-200 hover:border-slate-300'
+              }`}
+            >
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs font-extrabold text-slate-600">{meta.label}</span>
+                <Icon size={15} style={{ color: meta.dot }} />
+              </div>
+              <p className="text-2xl font-extrabold text-slate-900">{materialCounts[cat] || 0}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">{meta.sub}</p>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Search & Filter Chips */}
+      <div className="mb-4 space-y-2.5">
+        <div className="relative">
+          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            value={materialSearch}
+            onChange={(e) => setMaterialSearch(e.target.value)}
+            placeholder="Search material, size, room, or task..."
+            className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
+          />
+        </div>
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {['All', ...MATERIAL_CATEGORIES].map((cat) => {
+            const active = materialFilter === cat;
+            return (
+              <button
+                key={cat}
+                onClick={() => setMaterialFilter(cat)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition ${
+                  active
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-600 border-slate-300 hover:border-slate-400'
+                }`}
+              >
+                {cat} ({materialCounts[cat] || 0})
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Unified Materials List */}
+      {filteredMaterials.length === 0 ? (
+        <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-10 text-center text-sm text-slate-400">
+          No materials found in this view. Add one with <strong>+ Add Material</strong> or add required materials inside any task.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pb-6">
+          {filteredMaterials.map((item) => {
+            const meta = MATERIAL_META[item.category] || MATERIAL_META['To Order'];
+            return (
+              <div
+                key={item.id}
+                className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col gap-3 hover:border-slate-300 transition"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+                      <span
+                        className="text-[10px] font-extrabold px-2 py-0.5 rounded-full"
+                        style={{ backgroundColor: meta.bg, color: meta.text }}
+                      >
+                        {item.category}
+                      </span>
+                      {item.source === 'task' ? (
+                        <button
+                          onClick={() => setDetailTaskId(item.taskId)}
+                          className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-[#335DFF] border border-blue-200 hover:bg-blue-100 transition"
+                          title="Open linked task"
+                        >
+                          <Layers size={10} />
+                          Linked: {item.taskTitle}
+                        </button>
+                      ) : (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">
+                          Manual Inventory
+                        </span>
+                      )}
+                    </div>
+
+                    <h3 className="text-sm font-extrabold text-slate-900 leading-snug">
+                      {item.type}
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mt-1">
+                      {item.size && <span>Size: <strong className="text-slate-700">{item.size}</strong></span>}
+                      <span>Qty: <strong className="text-slate-900">{item.quantity}</strong></span>
+                      {item.location && (
+                        <span className="inline-flex items-center gap-0.5">
+                          <MapPin size={11} /> {item.location}
+                        </span>
+                      )}
+                    </div>
+                    {item.notes && (
+                      <p className="text-xs text-slate-500 mt-1.5">{item.notes}</p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {item.source === 'manual' && (
+                      <button
+                        onClick={() => openEditMaterialModal(item)}
+                        className="p-1.5 text-slate-400 hover:text-slate-800 rounded-lg"
+                        title="Edit material"
+                      >
+                        <Edit3 size={15} />
+                      </button>
+                    )}
+                    <button
+                      onClick={() =>
+                        item.source === 'manual'
+                          ? setConfirmDelete({
+                              type: 'manualMaterial',
+                              id: item.id,
+                              label: item.type,
+                            })
+                          : setConfirmDelete({
+                              type: 'taskMaterial',
+                              taskId: item.taskId,
+                              taskField: item.taskField,
+                              matId: item.matId,
+                              label: `${item.type} (from ${item.taskTitle})`,
+                            })
+                      }
+                      className="p-1.5 text-slate-400 hover:text-red-500 rounded-lg"
+                      title="Delete material"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Quick Status Switcher (Syncs back to Linked Task automatically) */}
+                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
+                  {MATERIAL_CATEGORIES.map((cat) => {
+                    const active = item.category === cat;
+                    const cMeta = MATERIAL_META[cat];
+                    return (
+                      <button
+                        key={cat}
+                        onClick={() => handleMoveMaterialCategory(item, cat)}
+                        className={`flex-1 min-w-[78px] py-1.5 px-2 rounded-lg text-[10px] font-extrabold border transition ${
+                          active
+                            ? 'border-transparent shadow-sm'
+                            : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
+                        }`}
+                        style={active ? { backgroundColor: cMeta.bg, color: cMeta.text } : undefined}
+                      >
+                        {cat}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
+  // ============================================================================
   // RENDER: BLUEPRINTS (iPAD SPLIT VIEW)
   // ============================================================================
   const renderBlueprints = () => (
@@ -1224,7 +1719,7 @@ export default function App() {
                     >
                       <p className="text-xs font-extrabold text-slate-900">{t.title}</p>
                       <div className="flex items-center justify-between mt-1.5 text-[11px]">
-                        <span className="font-bold" style={{ color: STAGE_COLORS[t.stage] }}>
+                        <span className="font-bold" style={{ color: getStageColor(t.stage) }}>
                           {t.stage}
                         </span>
                         <span className="text-slate-500 font-semibold">{t.status}</span>
@@ -1371,6 +1866,27 @@ export default function App() {
           </div>
         ))}
       </div>
+
+      <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-3">
+        <h2 className="text-base font-extrabold text-slate-900">Material Control Summary</h2>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {MATERIAL_CATEGORIES.map((cat) => {
+            const meta = MATERIAL_META[cat];
+            return (
+              <div
+                key={cat}
+                className="rounded-xl p-3 border"
+                style={{ backgroundColor: meta.bg, borderColor: meta.border }}
+              >
+                <p className="text-xs font-bold" style={{ color: meta.text }}>{cat}</p>
+                <p className="text-2xl font-extrabold mt-1" style={{ color: meta.text }}>
+                  {materialCounts[cat] || 0}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 
@@ -1405,7 +1921,7 @@ export default function App() {
               Vision Drywall
             </p>
             <p className="text-[10px] text-neutral-400 tracking-wider uppercase">
-              iPad Edition
+              ProjMan
             </p>
           </div>
         </div>
@@ -1418,14 +1934,25 @@ export default function App() {
               <button
                 key={item.id}
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-bold transition ${
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-bold transition ${
                   active
                     ? 'bg-[#335DFF] text-white shadow-sm'
                     : 'text-neutral-300 hover:bg-neutral-800 hover:text-white'
                 }`}
               >
-                <Icon size={18} />
-                {item.label}
+                <span className="flex items-center gap-3">
+                  <Icon size={18} />
+                  {item.label}
+                </span>
+                {item.id === 'materials' && (materialCounts['To Order'] || 0) > 0 && (
+                  <span
+                    className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
+                      active ? 'bg-white text-[#335DFF]' : 'bg-amber-500 text-slate-950'
+                    }`}
+                  >
+                    {materialCounts['To Order']}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1485,10 +2012,128 @@ export default function App() {
       <main className="flex-1 min-h-0 overflow-hidden">
         {activeTab === 'dashboard' && renderDashboard()}
         {activeTab === 'tasks' && renderTasks()}
+        {activeTab === 'materials' && renderMaterials()}
         {activeTab === 'blueprints' && renderBlueprints()}
         {activeTab === 'todos' && renderTodos()}
         {activeTab === 'reports' && renderReports()}
       </main>
+
+      {/* ==================================================================== */}
+      {/* MODAL: ADD / EDIT MANUAL MATERIAL */}
+      {/* ==================================================================== */}
+      {showMaterialModal && (
+        <div className="fixed inset-0 bg-slate-950/60 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between">
+              <h2 className="font-extrabold text-base">
+                {editingMaterialId ? 'Edit Material' : 'Add Material'}
+              </h2>
+              <button
+                onClick={() => setShowMaterialModal(false)}
+                className="text-slate-300 hover:text-white"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <div>
+                <label className="block text-xs font-extrabold text-slate-600 uppercase mb-1">
+                  Material Name / Type *
+                </label>
+                <input
+                  value={materialForm.type}
+                  onChange={(e) => setMaterialForm((p) => ({ ...p, type: e.target.value }))}
+                  placeholder="e.g., Drywall Screws, 5/8 Type X..."
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-extrabold text-slate-600 uppercase mb-1">
+                    Size
+                  </label>
+                  <input
+                    value={materialForm.size}
+                    onChange={(e) => setMaterialForm((p) => ({ ...p, size: e.target.value }))}
+                    placeholder="e.g., 10', 1-1/4&quot;"
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-extrabold text-slate-600 uppercase mb-1">
+                    Quantity *
+                  </label>
+                  <input
+                    value={materialForm.quantity}
+                    onChange={(e) => setMaterialForm((p) => ({ ...p, quantity: e.target.value }))}
+                    placeholder="e.g., 10 boxes"
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-extrabold text-slate-600 uppercase mb-1">
+                    Control Status
+                  </label>
+                  <select
+                    value={materialForm.category}
+                    onChange={(e) => setMaterialForm((p) => ({ ...p, category: e.target.value }))}
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
+                  >
+                    {MATERIAL_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-extrabold text-slate-600 uppercase mb-1">
+                    Location
+                  </label>
+                  <input
+                    value={materialForm.location}
+                    onChange={(e) => setMaterialForm((p) => ({ ...p, location: e.target.value }))}
+                    placeholder="e.g., 3rd Floor"
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold text-slate-600 uppercase mb-1">
+                  Notes
+                </label>
+                <textarea
+                  rows={2}
+                  value={materialForm.notes}
+                  onChange={(e) => setMaterialForm((p) => ({ ...p, notes: e.target.value }))}
+                  placeholder="Supplier, delivery note, or storage detail..."
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  onClick={() => setShowMaterialModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleSaveManualMaterial}
+                  className="px-4 py-2 rounded-xl bg-[#335DFF] hover:bg-[#254CE6] text-white text-xs font-extrabold"
+                >
+                  {editingMaterialId ? 'Save Changes' : 'Add Material'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ==================================================================== */}
       {/* MODAL: NEW / EDIT TASK */}
@@ -1608,7 +2253,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Materials Input */}
+              {/* Materials Input (Auto-synced to Materials tab!) */}
               {(() => {
                 const isLeftover = taskForm.status === 'Completed';
                 const field = isLeftover ? 'leftoverMaterials' : 'materials';
@@ -1621,13 +2266,18 @@ export default function App() {
                         : 'bg-blue-50/60 border-blue-200'
                     }`}
                   >
-                    <p
-                      className={`text-xs font-extrabold uppercase ${
-                        isLeftover ? 'text-emerald-800' : 'text-blue-900'
-                      }`}
-                    >
-                      {isLeftover ? 'Leftover Materials' : 'Required Materials'} ({list.length})
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p
+                        className={`text-xs font-extrabold uppercase ${
+                          isLeftover ? 'text-emerald-800' : 'text-blue-900'
+                        }`}
+                      >
+                        {isLeftover ? 'Leftover Materials' : 'Required Materials'} ({list.length})
+                      </p>
+                      <span className="text-[10px] font-bold text-slate-500">
+                        Auto-syncs to Materials tab
+                      </span>
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                       <input
                         value={matInput.type}
@@ -1827,14 +2477,26 @@ export default function App() {
                         : 'bg-blue-50/60 border-blue-200'
                     }`}
                   >
-                    <p
-                      className={`text-xs font-extrabold uppercase flex items-center gap-1.5 ${
-                        isLeftover ? 'text-emerald-800' : 'text-blue-900'
-                      }`}
-                    >
-                      <Package size={14} />
-                      {isLeftover ? 'Leftover Materials' : 'Required Materials'} ({list.length})
-                    </p>
+                    <div className="flex items-center justify-between">
+                      <p
+                        className={`text-xs font-extrabold uppercase flex items-center gap-1.5 ${
+                          isLeftover ? 'text-emerald-800' : 'text-blue-900'
+                        }`}
+                      >
+                        <Package size={14} />
+                        {isLeftover ? 'Leftover Materials' : 'Required Materials'} ({list.length})
+                      </p>
+                      <button
+                        onClick={() => {
+                          setDetailTaskId(null);
+                          setMaterialFilter(isLeftover ? 'Leftover' : 'To Order');
+                          setActiveTab('materials');
+                        }}
+                        className="text-[11px] font-bold text-[#335DFF] hover:underline"
+                      >
+                        Open in Materials →
+                      </button>
+                    </div>
                     {list.map((m) => (
                       <div
                         key={m.id}
@@ -1842,6 +2504,11 @@ export default function App() {
                       >
                         <span>
                           <strong>{m.type}</strong> {m.size ? `• ${m.size}` : ''} • {m.quantity}
+                          {m.status && (
+                            <span className="ml-2 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                              {m.status}
+                            </span>
+                          )}
                         </span>
                         <button
                           onClick={() => removeMaterialFromDetail(detailTask.id, field, m.id)}

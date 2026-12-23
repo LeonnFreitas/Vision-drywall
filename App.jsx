@@ -4,8 +4,8 @@
 // - Official Vision Drywall logo & brand blue (#335DFF)
 // - Fixed iPad sidebar navigation & split-view Blueprints workspace
 // - Dynamic Categories (add/delete stages with color picker)
-// - Kanban Task Board with top "+ New Task" button
-// - Materials Control Tab (To Order, On Jobsite, Leftover, Supply) auto-synced with Tasks
+// - Kanban Task Board with top "+ New Task" button only
+// - Materials Control Tab (To Order, On Jobsite, Leftover) with Cards / List view
 // - Photo upload (iPad camera/gallery), Comments, To-Do Lists & Reports
 // - Firebase Cloud Sync (optional) with automatic localStorage persistence
 // ============================================================================
@@ -51,13 +51,11 @@ import {
   CheckSquare2,
   Wifi,
   WifiOff,
-  Wrench,
+  List,
 } from 'lucide-react';
 
 // ============================================================================
 // OFFICIAL BRAND LOGO COMPONENT (VISION DRYWALL)
-// Reference: https://www.visiondrywall.ca/join
-// Clean geometric white corner mark + royal blue (#335DFF) inner square
 // ============================================================================
 const BRAND_BLUE = '#335DFF';
 
@@ -142,6 +140,46 @@ const writeStorage = (key, value) => {
 };
 
 // ============================================================================
+// MATERIAL MATCHING & QUANTITY SUMMING HELPERS
+// ============================================================================
+const normalizeKey = (str) => String(str || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+const parseQtyParts = (raw) => {
+  const str = String(raw || '').trim();
+  const match = str.match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
+  if (!match) return { num: 1, unit: str };
+  const num = parseFloat(match[1].replace(',', '.'));
+  return { num: Number.isNaN(num) ? 1 : num, unit: match[2].trim() };
+};
+
+const sumQuantities = (q1, q2) => {
+  const a = parseQtyParts(q1);
+  const b = parseQtyParts(q2);
+  const total = Math.round((a.num + b.num) * 100) / 100;
+  const unit = a.unit || b.unit;
+  return unit ? `${total} ${unit}` : String(total);
+};
+
+// Merges a new material into a list: if same type + size exists, sums quantity
+const mergeMaterialIntoList = (list, newItem) => {
+  const targetType = normalizeKey(newItem.type);
+  const targetSize = normalizeKey(newItem.size);
+  const idx = (list || []).findIndex(
+    (m) => normalizeKey(m.type) === targetType && normalizeKey(m.size) === targetSize
+  );
+  if (idx === -1) {
+    return { nextList: [...(list || []), newItem], merged: false };
+  }
+  const existing = list[idx];
+  const nextList = [...list];
+  nextList[idx] = {
+    ...existing,
+    quantity: sumQuantities(existing.quantity, newItem.quantity),
+  };
+  return { nextList, merged: true };
+};
+
+// ============================================================================
 // DOMAIN CONSTANTS (INTERIOR FINISH & MATERIAL CONTROL)
 // ============================================================================
 const DEFAULT_STAGES = [
@@ -180,7 +218,7 @@ const PRIORITY_COLORS = {
   High: { bg: '#FEE2E2', text: '#B91C1C' },
 };
 
-const MATERIAL_CATEGORIES = ['To Order', 'On Jobsite', 'Leftover', 'Supply'];
+const MATERIAL_CATEGORIES = ['To Order', 'On Jobsite', 'Leftover'];
 
 const MATERIAL_META = {
   'To Order': {
@@ -206,14 +244,6 @@ const MATERIAL_META = {
     text: '#065F46',
     border: '#A7F3D0',
     dot: '#10B981',
-  },
-  Supply: {
-    label: 'Supply',
-    sub: 'Consumables & hardware',
-    bg: '#F1F5F9',
-    text: '#334155',
-    border: '#CBD5E1',
-    dot: '#64748B',
   },
 };
 
@@ -316,7 +346,7 @@ const INITIAL_MANUAL_MATERIALS = [
     type: 'Drywall Screws - Fine Thread',
     size: '1-1/4"',
     quantity: '4 boxes',
-    category: 'Supply',
+    category: 'On Jobsite',
     location: 'Jobsite Storage',
     notes: 'Keep dry near main corridor cart.',
   },
@@ -393,8 +423,9 @@ export default function App() {
   const [newCategoryColor, setNewCategoryColor] = useState('#335DFF');
 
   // Materials Control Tab State
-  const [materialFilter, setMaterialFilter] = useState('All'); // All | To Order | On Jobsite | Leftover | Supply
+  const [materialFilter, setMaterialFilter] = useState('All'); // All | To Order | On Jobsite | Leftover
   const [materialSearch, setMaterialSearch] = useState('');
+  const [materialViewMode, setMaterialViewMode] = useState('cards'); // cards | list
   const [showMaterialModal, setShowMaterialModal] = useState(false);
   const [editingMaterialId, setEditingMaterialId] = useState(null);
   const [materialForm, setMaterialForm] = useState({
@@ -409,7 +440,6 @@ export default function App() {
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStage, setFilterStage] = useState('All');
-  const [filterArea, setFilterArea] = useState('All');
 
   // Blueprint State
   const [selectedPinId, setSelectedPinId] = useState(INITIAL_PINS[0].id);
@@ -568,131 +598,8 @@ export default function App() {
   };
 
   // ============================================================================
-  // DERIVED METRICS & UNIFIED MATERIALS LIST (TASKS <-> MATERIALS TAB)
+  // DERIVED DATA & MEMOS
   // ============================================================================
-  const unifiedMaterials = useMemo(() => {
-    const list = [];
-
-    // 1. Standalone manual inventory items
-    manualMaterials.forEach((m) => {
-      list.push({
-        id: m.id,
-        source: 'manual',
-        type: m.type,
-        size: m.size || '',
-        quantity: m.quantity || '',
-        category: MATERIAL_CATEGORIES.includes(m.category) ? m.category : 'To Order',
-        location: m.location || '',
-        notes: m.notes || '',
-      });
-    });
-
-    // 2. Auto-connected items from every Task (Required & Leftover)
-    tasks.forEach((t) => {
-      (t.materials || []).forEach((m) => {
-        const cat =
-          m.status && MATERIAL_CATEGORIES.includes(m.status) ? m.status : 'To Order';
-        list.push({
-          id: `${t.id}__materials__${m.id}`,
-          source: 'task',
-          taskId: t.id,
-          taskField: 'materials',
-          matId: m.id,
-          taskTitle: t.title,
-          taskArea: t.area,
-          taskStage: t.stage,
-          taskStatus: t.status,
-          type: m.type,
-          size: m.size || '',
-          quantity: m.quantity || '',
-          category: cat,
-          location: t.area || '',
-          notes: '',
-        });
-      });
-
-      (t.leftoverMaterials || []).forEach((m) => {
-        const cat =
-          m.status && MATERIAL_CATEGORIES.includes(m.status) ? m.status : 'Leftover';
-        list.push({
-          id: `${t.id}__leftoverMaterials__${m.id}`,
-          source: 'task',
-          taskId: t.id,
-          taskField: 'leftoverMaterials',
-          matId: m.id,
-          taskTitle: t.title,
-          taskArea: t.area,
-          taskStage: t.stage,
-          taskStatus: t.status,
-          type: m.type,
-          size: m.size || '',
-          quantity: m.quantity || '',
-          category: cat,
-          location: t.area || '',
-          notes: '',
-        });
-      });
-    });
-
-    return list;
-  }, [manualMaterials, tasks]);
-
-  const materialCounts = useMemo(() => {
-    const counts = { All: unifiedMaterials.length };
-    MATERIAL_CATEGORIES.forEach((cat) => {
-      counts[cat] = unifiedMaterials.filter((m) => m.category === cat).length;
-    });
-    return counts;
-  }, [unifiedMaterials]);
-
-  const filteredMaterials = useMemo(() => {
-    const q = materialSearch.trim().toLowerCase();
-    return unifiedMaterials.filter((m) => {
-      if (materialFilter !== 'All' && m.category !== materialFilter) return false;
-      if (q) {
-        const hay = `${m.type} ${m.size} ${m.quantity} ${m.location} ${m.taskTitle || ''} ${m.taskStage || ''} ${m.notes || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [unifiedMaterials, materialFilter, materialSearch]);
-
-  const filteredTasks = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return tasks.filter((t) => {
-      if (filterStage !== 'All' && t.stage !== filterStage) return false;
-      if (filterArea !== 'All' && t.area !== filterArea) return false;
-      if (q) {
-        const hay = `${t.title} ${t.area} ${t.assignee} ${t.stage}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [tasks, searchQuery, filterStage, filterArea]);
-
-  const stats = useMemo(() => {
-    const total = tasks.length;
-    const ready = tasks.filter((t) => t.status === 'Ready to Start').length;
-    const inProgress = tasks.filter((t) => t.status === 'In Progress').length;
-    const completed = tasks.filter((t) => t.status === 'Completed').length;
-    const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
-
-    const byStage = STAGES.map((stage) => {
-      const sTasks = tasks.filter((t) => t.stage === stage);
-      const sDone = sTasks.filter((t) => t.status === 'Completed').length;
-      return {
-        stage,
-        total: sTasks.length,
-        done: sDone,
-        inProgress: sTasks.filter((t) => t.status === 'In Progress').length,
-        ready: sTasks.filter((t) => t.status === 'Ready to Start').length,
-        pct: sTasks.length > 0 ? Math.round((sDone / sTasks.length) * 100) : 0,
-      };
-    });
-
-    return { total, ready, inProgress, completed, pct, byStage };
-  }, [tasks, STAGES]);
-
   const detailTask = useMemo(
     () => tasks.find((t) => t.id === detailTaskId) || null,
     [tasks, detailTaskId]
@@ -705,158 +612,193 @@ export default function App() {
 
   const pinLinkedTasks = useMemo(() => {
     if (!selectedPin) return [];
-    return tasks.filter(
-      (t) => (t.area || '').toLowerCase() === (selectedPin.area || '').toLowerCase()
-    );
+    const target = (selectedPin.area || '').toLowerCase();
+    return tasks.filter((t) => (t.area || '').toLowerCase().includes(target));
   }, [tasks, selectedPin]);
 
-  // ============================================================================
-  // MATERIAL CONTROL ACTIONS (MANUAL + LINKED TASK SYNC)
-  // ============================================================================
-  const openNewMaterialModal = (defaultCategory = 'To Order') => {
-    setEditingMaterialId(null);
-    setMaterialForm({
-      type: '',
-      size: '',
-      quantity: '',
-      category: defaultCategory,
-      location: '',
-      notes: '',
+  const filteredTasks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return tasks.filter((t) => {
+      if (filterStage !== 'All' && t.stage !== filterStage) return false;
+      if (q) {
+        const hay = `${t.title || ''} ${t.area || ''} ${t.assignee || ''} ${t.stage || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
     });
-    setShowMaterialModal(true);
-  };
+  }, [tasks, searchQuery, filterStage]);
 
-  const openEditMaterialModal = (item) => {
-    setEditingMaterialId(item.id);
-    setMaterialForm({
-      type: item.type || '',
-      size: item.size || '',
-      quantity: item.quantity || '',
-      category: item.category || 'To Order',
-      location: item.location || '',
-      notes: item.notes || '',
+  const stats = useMemo(() => {
+    const total = tasks.length;
+    const ready = tasks.filter((t) => t.status === 'Ready to Start').length;
+    const inProgress = tasks.filter((t) => t.status === 'In Progress').length;
+    const done = tasks.filter((t) => t.status === 'Completed').length;
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+
+    const byStage = STAGES.map((stage) => {
+      const sTasks = tasks.filter((t) => t.stage === stage);
+      const sDone = sTasks.filter((t) => t.status === 'Completed').length;
+      const sPct = sTasks.length > 0 ? Math.round((sDone / sTasks.length) * 100) : 0;
+      return { stage, total: sTasks.length, done: sDone, pct: sPct };
     });
-    setShowMaterialModal(true);
+
+    return { total, ready, inProgress, done, pct, byStage };
+  }, [tasks, STAGES]);
+
+  // Unified Materials (Manual Inventory + Auto-linked Task Materials)
+  const allMaterials = useMemo(() => {
+    const items = [];
+
+    tasks.forEach((task) => {
+      (task.materials || []).forEach((m) => {
+        const cat = MATERIAL_CATEGORIES.includes(m.status) ? m.status : 'To Order';
+        items.push({
+          id: `task-req-${task.id}-${m.id}`,
+          matId: m.id,
+          source: 'task',
+          taskId: task.id,
+          taskTitle: task.title,
+          taskField: 'materials',
+          type: m.type,
+          size: m.size || '',
+          quantity: m.quantity || '1',
+          category: cat,
+          location: task.area || '',
+          notes: '',
+        });
+      });
+
+      (task.leftoverMaterials || []).forEach((m) => {
+        const cat = MATERIAL_CATEGORIES.includes(m.status) ? m.status : 'Leftover';
+        items.push({
+          id: `task-left-${task.id}-${m.id}`,
+          matId: m.id,
+          source: 'task',
+          taskId: task.id,
+          taskTitle: task.title,
+          taskField: 'leftoverMaterials',
+          type: m.type,
+          size: m.size || '',
+          quantity: m.quantity || '1',
+          category: cat,
+          location: task.area || '',
+          notes: '',
+        });
+      });
+    });
+
+    manualMaterials.forEach((m) => {
+      const cat = MATERIAL_CATEGORIES.includes(m.category) ? m.category : 'To Order';
+      items.push({
+        ...m,
+        category: cat,
+        source: 'manual',
+      });
+    });
+
+    return items;
+  }, [tasks, manualMaterials]);
+
+  const materialCounts = useMemo(() => {
+    const counts = { All: allMaterials.length, 'To Order': 0, 'On Jobsite': 0, Leftover: 0 };
+    allMaterials.forEach((item) => {
+      counts[item.category] = (counts[item.category] || 0) + 1;
+    });
+    return counts;
+  }, [allMaterials]);
+
+  const filteredMaterials = useMemo(() => {
+    const q = materialSearch.trim().toLowerCase();
+    return allMaterials.filter((item) => {
+      if (materialFilter !== 'All' && item.category !== materialFilter) return false;
+      if (q) {
+        const hay = `${item.type || ''} ${item.size || ''} ${item.location || ''} ${item.taskTitle || ''} ${item.notes || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allMaterials, materialFilter, materialSearch]);
+
+  // Catalog of all known material names and their saved sizes/units
+  const materialCatalog = useMemo(() => {
+    const map = new Map();
+    allMaterials.forEach((item) => {
+      const key = normalizeKey(item.type);
+      if (!key) return;
+      if (!map.has(key)) {
+        map.set(key, { key, name: item.type.trim(), sizes: [], unit: '' });
+      }
+      const entry = map.get(key);
+      const sizeStr = (item.size || '').trim();
+      if (sizeStr && !entry.sizes.some((s) => normalizeKey(s) === normalizeKey(sizeStr))) {
+        entry.sizes.push(sizeStr);
+      }
+      const { unit } = parseQtyParts(item.quantity);
+      if (!entry.unit && unit) entry.unit = unit;
+    });
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [allMaterials]);
+
+  const getSavedSizesForType = (typeName) => {
+    const key = normalizeKey(typeName);
+    const found = materialCatalog.find((c) => c.key === key);
+    return found ? found.sizes : [];
   };
 
-  const handleSaveManualMaterial = () => {
-    if (!materialForm.type.trim() || !materialForm.quantity.trim()) {
-      showToast('Enter material name and quantity');
-      return;
-    }
-    if (editingMaterialId) {
-      const updated = {
-        id: editingMaterialId,
-        type: materialForm.type.trim(),
-        size: materialForm.size.trim(),
-        quantity: materialForm.quantity.trim(),
-        category: materialForm.category,
-        location: materialForm.location.trim(),
-        notes: materialForm.notes.trim(),
-      };
-      setManualMaterials((prev) =>
-        prev.map((m) => (m.id === editingMaterialId ? updated : m))
+  // Group filtered materials by name, combining identical sizes by summing totals
+  const groupedMaterials = useMemo(() => {
+    const groups = new Map();
+    filteredMaterials.forEach((item) => {
+      const typeKey = normalizeKey(item.type);
+      if (!groups.has(typeKey)) {
+        groups.set(typeKey, {
+          key: typeKey,
+          name: item.type.trim(),
+          variants: [],
+        });
+      }
+      const group = groups.get(typeKey);
+      const sizeKey = normalizeKey(item.size);
+      const existingVariant = group.variants.find(
+        (v) => normalizeKey(v.size) === sizeKey && v.category === item.category
       );
-      syncDoc('vd_materials', updated);
-      showToast('Material updated');
-    } else {
-      const newItem = {
-        id: `mm-${Date.now()}`,
-        type: materialForm.type.trim(),
-        size: materialForm.size.trim(),
-        quantity: materialForm.quantity.trim(),
-        category: materialForm.category,
-        location: materialForm.location.trim(),
-        notes: materialForm.notes.trim(),
-      };
-      setManualMaterials((prev) => [newItem, ...prev]);
-      syncDoc('vd_materials', newItem);
-      showToast('Material added');
-    }
-    setShowMaterialModal(false);
-  };
+      if (existingVariant) {
+        existingVariant.totalQty = sumQuantities(existingVariant.totalQty, item.quantity);
+        existingVariant.entries.push(item);
+      } else {
+        group.variants.push({
+          id: `${typeKey}__${sizeKey || 'std'}__${item.category}`,
+          size: (item.size || '').trim(),
+          category: item.category,
+          totalQty: item.quantity || '1',
+          entries: [item],
+        });
+      }
+    });
+    return Array.from(groups.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [filteredMaterials]);
 
-  const handleMoveMaterialCategory = (item, newCategory) => {
-    if (item.category === newCategory) return;
-
-    if (item.source === 'manual') {
-      setManualMaterials((prev) =>
-        prev.map((m) => {
-          if (m.id !== item.id) return m;
-          const updated = { ...m, category: newCategory };
-          syncDoc('vd_materials', updated);
-          return updated;
-        })
-      );
-    } else {
-      // Update inside the linked task so Tasks & Materials stay 100% synced
-      setTasks((prev) =>
-        prev.map((t) => {
-          if (t.id !== item.taskId) return t;
-          const updatedList = (t[item.taskField] || []).map((m) =>
-            m.id === item.matId ? { ...m, status: newCategory } : m
-          );
-          const updatedTask = { ...t, [item.taskField]: updatedList };
-          syncDoc('vd_tasks', updatedTask);
-          return updatedTask;
-        })
-      );
-    }
-    showToast(`Moved to ${newCategory}`);
-  };
+  const navItems = useMemo(
+    () => [
+      { id: 'dashboard', label: 'Overview', icon: LayoutGrid },
+      { id: 'tasks', label: 'Task Board', icon: Layers },
+      { id: 'materials', label: 'Materials', icon: Package },
+      { id: 'blueprints', label: 'Blueprints', icon: MapIcon },
+      { id: 'todos', label: 'To-Do Lists', icon: CheckSquare },
+      { id: 'reports', label: 'Reports', icon: BarChart3 },
+    ],
+    []
+  );
 
   // ============================================================================
-  // CATEGORY (STAGE) ACTIONS
+  // HANDLERS: TASKS & MATERIALS
   // ============================================================================
-  const handleAddCategory = () => {
-    const trimmed = newCategoryName.trim();
-    if (!trimmed) {
-      showToast('Enter a category name');
-      return;
-    }
-    const exists = stageItems.some(
-      (s) => s.name.toLowerCase() === trimmed.toLowerCase()
-    );
-    if (exists) {
-      showToast('Category already exists');
-      return;
-    }
-    const newItem = {
-      id: `stage-${Date.now()}`,
-      name: trimmed,
-      color: newCategoryColor,
-      order: stageItems.length,
-    };
-    setStageItems((prev) => [...prev, newItem]);
-    syncDoc('vd_stages', newItem);
-    setNewCategoryName('');
-    showToast(`Added "${trimmed}"`);
-  };
-
-  const handleDeleteCategory = (stageObj) => {
-    if (stageItems.length <= 1) {
-      showToast('Keep at least one category');
-      return;
-    }
-    setStageItems((prev) => prev.filter((s) => s.id !== stageObj.id));
-    removeCloudDoc('vd_stages', stageObj.id);
-    if (filterStage === stageObj.name) setFilterStage('All');
-    showToast(`Removed "${stageObj.name}"`);
-  };
-
-  // ============================================================================
-  // TASK ACTIONS
-  // ============================================================================
-  const openNewTask = (
-    defaultStatus = 'Ready to Start',
-    defaultStage = STAGES[0] || 'Drywall',
-    defaultArea = ''
-  ) => {
+  const openNewTask = (defaultStatus = 'Ready to Start', defaultStage = null, defaultArea = '') => {
     setEditingTaskId(null);
     setTaskForm({
       title: '',
-      stage: defaultStage,
-      area: defaultArea,
+      stage: defaultStage && STAGES.includes(defaultStage) ? defaultStage : STAGES[0] || 'Drywall',
+      area: defaultArea || '',
       status: defaultStatus,
       priority: 'Medium',
       assignee: userName,
@@ -870,123 +812,128 @@ export default function App() {
     setShowTaskModal(true);
   };
 
+  const addMaterialToForm = () => {
+    if (!matInput.type.trim()) {
+      showToast('Enter a material type first');
+      return;
+    }
+    const isLeftover = taskForm.status === 'Completed';
+    const field = isLeftover ? 'leftoverMaterials' : 'materials';
+    const qty = matInput.quantity.trim() || '1';
+    const newItem = {
+      id: `mat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      type: matInput.type.trim(),
+      size: matInput.size.trim(),
+      quantity: qty,
+      status: isLeftover ? 'Leftover' : 'To Order',
+    };
+    const { nextList, merged } = mergeMaterialIntoList(taskForm[field] || [], newItem);
+    setTaskForm((prev) => ({
+      ...prev,
+      [field]: nextList,
+    }));
+    setMatInput({ type: '', size: '', quantity: '' });
+    showToast(
+      merged
+        ? 'Quantity added to existing material'
+        : isLeftover
+        ? 'Leftover material added'
+        : 'Required material added'
+    );
+  };
+
   const handleSaveTask = () => {
     if (!taskForm.title.trim()) {
-      showToast('Enter a task title first');
+      showToast('Please enter a task title');
       return;
     }
 
-    // Auto-include any material typed into the input box if user forgot to tap + Add
+    // Auto-include any material typed but not yet clicked "+ Add"
     const isLeftover = taskForm.status === 'Completed';
-    const matField = isLeftover ? 'leftoverMaterials' : 'materials';
-    let nextForm = { ...taskForm };
+    const field = isLeftover ? 'leftoverMaterials' : 'materials';
+    let finalList = [...(taskForm[field] || [])];
     if (matInput.type.trim()) {
-      const pendingMat = {
-        id: `mat-${Date.now()}`,
+      const { nextList } = mergeMaterialIntoList(finalList, {
+        id: `mat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         type: matInput.type.trim(),
         size: matInput.size.trim(),
         quantity: matInput.quantity.trim() || '1',
         status: isLeftover ? 'Leftover' : 'To Order',
-      };
-      nextForm = {
-        ...nextForm,
-        [matField]: [...(nextForm[matField] || []), pendingMat],
-      };
-      setMatInput({ type: '', size: '', quantity: '' });
+      });
+      finalList = nextList;
     }
+
+    const updatedForm = {
+      ...taskForm,
+      title: taskForm.title.trim(),
+      area: taskForm.area.trim() || 'General Area',
+      [field]: finalList,
+    };
 
     if (editingTaskId) {
       const existing = tasks.find((t) => t.id === editingTaskId);
-      const updated = {
-        ...existing,
-        ...nextForm,
-        title: nextForm.title.trim(),
-        area: nextForm.area.trim() || 'General Area',
-      };
+      const updated = { ...existing, ...updatedForm, id: editingTaskId };
       setTasks((prev) => prev.map((t) => (t.id === editingTaskId ? updated : t)));
       syncDoc('vd_tasks', updated);
       showToast('Task updated');
     } else {
-      const newTask = {
+      const created = {
         id: `task-${Date.now()}`,
-        ...nextForm,
-        title: nextForm.title.trim(),
-        area: nextForm.area.trim() || 'General Area',
+        ...updatedForm,
         comments: [],
+        photos: updatedForm.photos || [],
       };
-      setTasks((prev) => [newTask, ...prev]);
-      syncDoc('vd_tasks', newTask);
+      setTasks((prev) => [created, ...prev]);
+      syncDoc('vd_tasks', created);
       showToast('Task created');
     }
+
+    setMatInput({ type: '', size: '', quantity: '' });
     setShowTaskModal(false);
+    setEditingTaskId(null);
   };
 
   const updateTaskStatus = (taskId, newStatus) => {
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== taskId) return t;
-        const updated = { ...t, status: newStatus };
-        syncDoc('vd_tasks', updated);
-        return updated;
-      })
-    );
-    showToast(`Moved to ${newStatus}`);
-  };
-
-  const addMaterialToForm = () => {
-    if (!matInput.type.trim()) {
-      showToast('Enter the material type first');
-      return;
-    }
-    const isLeftover = taskForm.status === 'Completed';
-    const field = isLeftover ? 'leftoverMaterials' : 'materials';
-    const item = {
-      id: `mat-${Date.now()}`,
-      type: matInput.type.trim(),
-      size: matInput.size.trim(),
-      quantity: matInput.quantity.trim() || '1',
-      status: isLeftover ? 'Leftover' : 'To Order',
-    };
-    setTaskForm((prev) => ({ ...prev, [field]: [...(prev[field] || []), item] }));
-    setMatInput({ type: '', size: '', quantity: '' });
-    showToast(isLeftover ? 'Leftover material added' : 'Required material added');
+    const task = tasks.find((t) => t.id === taskId);
+    if (!task) return;
+    const updated = { ...task, status: newStatus };
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+    syncDoc('vd_tasks', updated);
+    showToast(`Status: ${newStatus}`);
   };
 
   const addMaterialToDetail = (task) => {
     if (!detailMatInput.type.trim()) {
-      showToast('Enter the material type first');
+      showToast('Enter a material type first');
       return;
     }
     const isLeftover = task.status === 'Completed';
     const field = isLeftover ? 'leftoverMaterials' : 'materials';
-    const item = {
-      id: `mat-${Date.now()}`,
+    const newItem = {
+      id: `mat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       type: detailMatInput.type.trim(),
       size: detailMatInput.size.trim(),
       quantity: detailMatInput.quantity.trim() || '1',
       status: isLeftover ? 'Leftover' : 'To Order',
     };
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== task.id) return t;
-        const updated = { ...t, [field]: [...(t[field] || []), item] };
-        syncDoc('vd_tasks', updated);
-        return updated;
-      })
-    );
+    const { nextList, merged } = mergeMaterialIntoList(task[field] || [], newItem);
+    const updated = { ...task, [field]: nextList };
+    setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
+    syncDoc('vd_tasks', updated);
     setDetailMatInput({ type: '', size: '', quantity: '' });
-    showToast(isLeftover ? 'Leftover added to Materials' : 'Required material added to Materials');
+    showToast(merged ? 'Quantity added to existing item' : 'Material added & synced');
   };
 
   const removeMaterialFromDetail = (taskId, field, matId) => {
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== taskId) return t;
-        const updated = { ...t, [field]: (t[field] || []).filter((m) => m.id !== matId) };
-        syncDoc('vd_tasks', updated);
-        return updated;
-      })
-    );
+    const task = tasks.find((t) => t.id === taskId);
+    if (!task) return;
+    const updated = {
+      ...task,
+      [field]: (task[field] || []).filter((m) => m.id !== matId),
+    };
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+    syncDoc('vd_tasks', updated);
+    showToast('Material removed');
   };
 
   const handleTaskPhotoSelect = (e, taskId) => {
@@ -994,28 +941,13 @@ export default function App() {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
+      const task = tasks.find((t) => t.id === taskId);
+      if (!task) return;
       const newPhoto = { id: `ph-${Date.now()}`, uri: reader.result };
-      setTasks((prev) =>
-        prev.map((t) => {
-          if (t.id !== taskId) return t;
-          const updated = { ...t, photos: [...(t.photos || []), newPhoto] };
-          syncDoc('vd_tasks', updated);
-          return updated;
-        })
-      );
+      const updated = { ...task, photos: [...(task.photos || []), newPhoto] };
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+      syncDoc('vd_tasks', updated);
       showToast('Photo attached');
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
-
-  const handleBlueprintUpload = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setBlueprintImageUri(reader.result);
-      showToast('Blueprint loaded');
     };
     reader.readAsDataURL(file);
     e.target.value = '';
@@ -1033,100 +965,224 @@ export default function App() {
       text: commentInput.trim(),
       createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== detailTask.id) return t;
-        const updated = { ...t, comments: [...(t.comments || []), newComment] };
-        syncDoc('vd_tasks', updated);
-        return updated;
-      })
-    );
+    const updated = {
+      ...detailTask,
+      comments: [...(detailTask.comments || []), newComment],
+    };
+    setTasks((prev) => prev.map((t) => (t.id === detailTask.id ? updated : t)));
+    syncDoc('vd_tasks', updated);
     setCommentInput('');
   };
 
-  // ============================================================================
-  // TO-DO ACTIONS
-  // ============================================================================
-  const addTodoList = () => {
-    if (!newTodoTitle.trim()) {
-      showToast('Enter a checklist title first');
+  // Manual Material Handlers
+  const openNewMaterialModal = (defaultCat = 'To Order') => {
+    setEditingMaterialId(null);
+    setMaterialForm({
+      type: '',
+      size: '',
+      quantity: '',
+      category: MATERIAL_CATEGORIES.includes(defaultCat) ? defaultCat : 'To Order',
+      location: '',
+      notes: '',
+    });
+    setShowMaterialModal(true);
+  };
+
+  const openEditMaterialModal = (item) => {
+    setEditingMaterialId(item.id);
+    setMaterialForm({
+      type: item.type || '',
+      size: item.size || '',
+      quantity: item.quantity || '',
+      category: MATERIAL_CATEGORIES.includes(item.category) ? item.category : 'To Order',
+      location: item.location || '',
+      notes: item.notes || '',
+    });
+    setShowMaterialModal(true);
+  };
+
+  const handleSaveManualMaterial = () => {
+    if (!materialForm.type.trim()) {
+      showToast('Enter material name / type');
       return;
     }
-    const newList = {
-      id: `todo-${Date.now()}`,
-      title: newTodoTitle.trim(),
-      stage: 'All',
-      items: [],
+    const payload = {
+      type: materialForm.type.trim(),
+      size: materialForm.size.trim(),
+      quantity: materialForm.quantity.trim() || '1',
+      category: materialForm.category,
+      location: materialForm.location.trim(),
+      notes: materialForm.notes.trim(),
     };
-    setTodos((prev) => [newList, ...prev]);
-    syncDoc('vd_todos', newList);
-    setNewTodoTitle('');
-    showToast('To-Do list created');
-  };
-
-  const toggleTodoItem = (todoId, itemId) => {
-    setTodos((prev) =>
-      prev.map((list) => {
-        if (list.id !== todoId) return list;
+    if (editingMaterialId) {
+      const updated = { id: editingMaterialId, ...payload };
+      setManualMaterials((prev) => prev.map((m) => (m.id === editingMaterialId ? updated : m)));
+      syncDoc('vd_materials', updated);
+      showToast('Material updated');
+    } else {
+      // If same type + size + category already exists in manual inventory, sum quantities
+      const existing = manualMaterials.find(
+        (m) =>
+          normalizeKey(m.type) === normalizeKey(payload.type) &&
+          normalizeKey(m.size) === normalizeKey(payload.size) &&
+          m.category === payload.category
+      );
+      if (existing) {
         const updated = {
-          ...list,
-          items: list.items.map((it) =>
-            it.id === itemId ? { ...it, done: !it.done } : it
-          ),
+          ...existing,
+          quantity: sumQuantities(existing.quantity, payload.quantity),
+          location: payload.location || existing.location,
+          notes: payload.notes || existing.notes,
         };
-        syncDoc('vd_todos', updated);
-        return updated;
-      })
-    );
-  };
-
-  const addTodoItem = (todoId) => {
-    const text = (todoItemDrafts[todoId] || '').trim();
-    if (!text) {
-      showToast('Enter a checklist item first');
-      return;
+        setManualMaterials((prev) => prev.map((m) => (m.id === existing.id ? updated : m)));
+        syncDoc('vd_materials', updated);
+        showToast(`Total updated to ${updated.quantity}`);
+      } else {
+        const created = { id: `mm-${Date.now()}`, ...payload };
+        setManualMaterials((prev) => [created, ...prev]);
+        syncDoc('vd_materials', created);
+        showToast('Material added');
+      }
     }
-    setTodos((prev) =>
-      prev.map((list) => {
-        if (list.id !== todoId) return list;
-        const updated = {
-          ...list,
-          items: [...list.items, { id: `ti-${Date.now()}`, text, done: false }],
-        };
-        syncDoc('vd_todos', updated);
-        return updated;
-      })
-    );
-    setTodoItemDrafts((prev) => ({ ...prev, [todoId]: '' }));
+    setShowMaterialModal(false);
+    setEditingMaterialId(null);
   };
 
-  // ============================================================================
-  // BLUEPRINT PIN ACTIONS
-  // ============================================================================
+  const handleMoveMaterialCategory = (item, newCat) => {
+    if (item.category === newCat) return;
+    if (item.source === 'manual') {
+      const updated = { ...item, category: newCat };
+      delete updated.source;
+      setManualMaterials((prev) => prev.map((m) => (m.id === item.id ? updated : m)));
+      syncDoc('vd_materials', updated);
+    } else {
+      const task = tasks.find((t) => t.id === item.taskId);
+      if (!task) return;
+      const nextList = (task[item.taskField] || []).map((m) =>
+        m.id === item.matId ? { ...m, status: newCat } : m
+      );
+      const updated = { ...task, [item.taskField]: nextList };
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
+      syncDoc('vd_tasks', updated);
+    }
+    showToast(`Moved to ${newCat}`);
+  };
+
+  // Blueprints Handlers
+  const handleBlueprintUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setBlueprintImageUri(reader.result);
+      showToast('Blueprint uploaded');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
   const handleAddPin = () => {
     if (!newPinForm.area.trim()) {
-      showToast('Enter a room or area name');
+      showToast('Enter a room / area name');
       return;
     }
-    const roomMatch = DEFAULT_BLUEPRINT_ROOMS.find(
-      (r) => r.label.toLowerCase() === newPinForm.area.trim().toLowerCase()
-    );
     const created = {
       id: `pin-${Date.now()}`,
       label: newPinForm.label.trim() || newPinForm.area.trim(),
       area: newPinForm.area.trim(),
-      stage: newPinForm.stage,
-      x: roomMatch ? roomMatch.x + roomMatch.w / 2 : 50,
-      y: roomMatch ? roomMatch.y + roomMatch.h / 2 : 50,
+      stage: newPinForm.stage || STAGES[0] || 'Drywall',
+      x: 50,
+      y: 50,
     };
     setPins((prev) => [...prev, created]);
     syncDoc('vd_pins', created);
     setSelectedPinId(created.id);
     setShowAddPinModal(false);
-    setNewPinForm({ label: '', area: 'Room 301', stage: 'Drywall' });
-    showToast('Blueprint shortcut added');
+    setNewPinForm({ label: '', area: 'Room 301', stage: STAGES[0] || 'Drywall' });
+    showToast('Blueprint shortcut saved');
   };
 
+  // To-Do Handlers
+  const addTodoList = () => {
+    if (!newTodoTitle.trim()) {
+      showToast('Enter a checklist title first');
+      return;
+    }
+    const created = {
+      id: `todo-${Date.now()}`,
+      title: newTodoTitle.trim(),
+      stage: STAGES[0] || 'General',
+      items: [],
+    };
+    setTodos((prev) => [created, ...prev]);
+    syncDoc('vd_todos', created);
+    setNewTodoTitle('');
+    showToast('Checklist created');
+  };
+
+  const addTodoItem = (listId) => {
+    const draft = (todoItemDrafts[listId] || '').trim();
+    if (!draft) {
+      showToast('Write an item first');
+      return;
+    }
+    const list = todos.find((l) => l.id === listId);
+    if (!list) return;
+    const updated = {
+      ...list,
+      items: [...list.items, { id: `ti-${Date.now()}`, text: draft, done: false }],
+    };
+    setTodos((prev) => prev.map((l) => (l.id === listId ? updated : l)));
+    syncDoc('vd_todos', updated);
+    setTodoItemDrafts((prev) => ({ ...prev, [listId]: '' }));
+  };
+
+  const toggleTodoItem = (listId, itemId) => {
+    const list = todos.find((l) => l.id === listId);
+    if (!list) return;
+    const updated = {
+      ...list,
+      items: list.items.map((i) => (i.id === itemId ? { ...i, done: !i.done } : i)),
+    };
+    setTodos((prev) => prev.map((l) => (l.id === listId ? updated : l)));
+    syncDoc('vd_todos', updated);
+  };
+
+  // Category Handlers
+  const handleAddCategory = () => {
+    const name = newCategoryName.trim();
+    if (!name) {
+      showToast('Enter a category name');
+      return;
+    }
+    if (stageItems.some((s) => s.name.toLowerCase() === name.toLowerCase())) {
+      showToast('Category already exists');
+      return;
+    }
+    const created = {
+      id: `cat-${Date.now()}`,
+      name,
+      color: newCategoryColor,
+      order: stageItems.length,
+    };
+    setStageItems((prev) => [...prev, created]);
+    syncDoc('vd_stages', created);
+    setNewCategoryName('');
+    showToast(`Added "${name}"`);
+  };
+
+  const handleDeleteCategory = (cat) => {
+    if (stageItems.length <= 1) {
+      showToast('Keep at least one category');
+      return;
+    }
+    setStageItems((prev) => prev.filter((s) => s.id !== cat.id));
+    removeCloudDoc('vd_stages', cat.id);
+    if (filterStage === cat.name) setFilterStage('All');
+    showToast(`Removed "${cat.name}"`);
+  };
+
+  // Delete Confirmation Handler
   const handleConfirmDeleteAction = () => {
     if (!confirmDelete) return;
     if (confirmDelete.type === 'task') {
@@ -1135,144 +1191,35 @@ export default function App() {
       if (detailTaskId === confirmDelete.id) setDetailTaskId(null);
       showToast('Task deleted');
     } else if (confirmDelete.type === 'todo') {
-      setTodos((prev) => prev.filter((td) => td.id !== confirmDelete.id));
+      setTodos((prev) => prev.filter((l) => l.id !== confirmDelete.id));
       removeCloudDoc('vd_todos', confirmDelete.id);
-      showToast('To-Do list deleted');
+      showToast('Checklist deleted');
     } else if (confirmDelete.type === 'pin') {
       setPins((prev) => prev.filter((p) => p.id !== confirmDelete.id));
       removeCloudDoc('vd_pins', confirmDelete.id);
-      showToast('Shortcut removed');
+      if (selectedPinId === confirmDelete.id) setSelectedPinId(null);
+      showToast('Shortcut deleted');
     } else if (confirmDelete.type === 'manualMaterial') {
       setManualMaterials((prev) => prev.filter((m) => m.id !== confirmDelete.id));
       removeCloudDoc('vd_materials', confirmDelete.id);
-      showToast('Material removed');
+      showToast('Material deleted');
     } else if (confirmDelete.type === 'taskMaterial') {
       removeMaterialFromDetail(confirmDelete.taskId, confirmDelete.taskField, confirmDelete.matId);
-      showToast('Material removed from task');
     }
     setConfirmDelete(null);
   };
 
   // ============================================================================
-  // NAVIGATION ITEMS
-  // ============================================================================
-  const navItems = [
-    { id: 'dashboard', label: 'Overview', icon: LayoutGrid },
-    { id: 'tasks', label: 'Tasks', icon: Layers },
-    { id: 'materials', label: 'Materials', icon: Package },
-    { id: 'blueprints', label: 'Blueprints', icon: MapIcon },
-    { id: 'todos', label: 'To-Do Lists', icon: CheckSquare },
-    { id: 'reports', label: 'Reports', icon: BarChart3 },
-  ];
-
-  // ============================================================================
-  // RENDER: DASHBOARD
+  // RENDER: DASHBOARD / OVERVIEW
   // ============================================================================
   const renderDashboard = () => (
-    <div className="p-5 md:p-6 space-y-6 overflow-y-auto h-full">
+    <div className="p-5 md:p-6 space-y-5 overflow-y-auto h-full">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Project Overview</h1>
+          <h1 className="text-2xl font-extrabold text-slate-900">Overview</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Vision Drywall • Interior Finish live tracking • {stats.total} total tasks
+            Vision Drywall field progress & material status
           </p>
-        </div>
-        <button
-          onClick={() => openNewTask()}
-          className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-sm px-4 py-2.5 rounded-lg transition shadow-sm"
-        >
-          <Plus size={18} /> New Task
-        </button>
-      </div>
-
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-[#1C1E21] text-white rounded-xl p-4 border border-neutral-800">
-          <p className="text-xs font-semibold text-neutral-400">Overall Progress</p>
-          <p className="text-3xl font-extrabold mt-1.5">{stats.pct}%</p>
-          <div className="h-2 bg-neutral-700 rounded-full mt-3 overflow-hidden">
-            <div className="h-full bg-[#335DFF] rounded-full transition-all" style={{ width: `${stats.pct}%` }} />
-          </div>
-        </div>
-        <div className="bg-white rounded-xl p-4 border border-slate-200">
-          <p className="text-xs font-semibold text-slate-500">Ready to Start</p>
-          <p className="text-3xl font-extrabold text-amber-600 mt-1.5">{stats.ready}</p>
-          <p className="text-xs text-slate-400 mt-1">cleared</p>
-        </div>
-        <div className="bg-white rounded-xl p-4 border border-slate-200">
-          <p className="text-xs font-semibold text-slate-500">In Progress</p>
-          <p className="text-3xl font-extrabold text-[#335DFF] mt-1.5">{stats.inProgress}</p>
-          <p className="text-xs text-slate-400 mt-1">active on site</p>
-        </div>
-        <button
-          onClick={() => {
-            setMaterialFilter('To Order');
-            setActiveTab('materials');
-          }}
-          className="text-left bg-white rounded-xl p-4 border border-slate-200 hover:border-amber-400 transition"
-        >
-          <p className="text-xs font-semibold text-slate-500">Materials to Order</p>
-          <p className="text-3xl font-extrabold text-amber-600 mt-1.5">
-            {materialCounts['To Order'] || 0}
-          </p>
-          <p className="text-xs text-slate-400 mt-1">tap to manage</p>
-        </button>
-      </div>
-
-      {/* Stage Progress */}
-      <div>
-        <h2 className="text-base font-extrabold text-slate-900 mb-3">Progress by Stage</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {stats.byStage.map((item, idx) => (
-            <button
-              key={item.stage}
-              onClick={() => {
-                setFilterStage(item.stage);
-                setActiveTab('tasks');
-              }}
-              className="text-left bg-white rounded-2xl p-4 border border-slate-200 hover:border-[#335DFF]/60 hover:shadow-sm transition"
-            >
-              <div className="flex items-center justify-between mb-2.5">
-                <div className="flex items-center gap-2">
-                  <span
-                    className="w-6 h-6 rounded-md text-white text-xs font-extrabold flex items-center justify-center"
-                    style={{ backgroundColor: STAGE_COLORS[item.stage] }}
-                  >
-                    {idx + 1}
-                  </span>
-                  <span className="text-sm font-extrabold text-slate-900">{item.stage}</span>
-                </div>
-                <span className="text-sm font-extrabold" style={{ color: STAGE_COLORS[item.stage] }}>
-                  {item.pct}%
-                </span>
-              </div>
-              <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
-                <div
-                  className="h-full rounded-full transition-all"
-                  style={{ width: `${item.pct}%`, backgroundColor: STAGE_COLORS[item.stage] }}
-                />
-              </div>
-              <div className="flex justify-between text-xs text-slate-500 mt-2">
-                <span>{item.done} done</span>
-                <span>{item.inProgress} active</span>
-                <span>{item.ready} ready</span>
-              </div>
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-
-  // ============================================================================
-  // RENDER: TASKS (3-COLUMN KANBAN)
-  // ============================================================================
-  const renderTasks = () => (
-    <div className="flex flex-col h-full p-5 md:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Task Board</h1>
-          <p className="text-xs text-slate-500">Tap any card to manage materials, photos & comments</p>
         </div>
         <button
           onClick={() => openNewTask()}
@@ -1282,7 +1229,112 @@ export default function App() {
         </button>
       </div>
 
-      {/* Search & Filter Chips */}
+      {/* KPI Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-slate-900 text-white rounded-2xl p-4 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-xs text-slate-300 font-semibold">
+            <span>Overall Progress</span>
+            <span className="text-[#335DFF] bg-white px-2 py-0.5 rounded-full font-extrabold">
+              {stats.pct}%
+            </span>
+          </div>
+          <p className="text-3xl font-extrabold mt-2">{stats.pct}%</p>
+          <div className="w-full h-2 bg-slate-700 rounded-full mt-2 overflow-hidden">
+            <div
+              className="h-full bg-[#335DFF] rounded-full transition-all"
+              style={{ width: `${stats.pct}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+          <p className="text-xs font-bold text-slate-500">Total Tasks</p>
+          <p className="text-3xl font-extrabold text-slate-900 mt-1">{stats.total}</p>
+          <p className="text-[11px] text-slate-400 mt-1">{STAGES.length} categories</p>
+        </div>
+
+        <div className="bg-white border border-emerald-200 rounded-2xl p-4">
+          <p className="text-xs font-bold text-emerald-700">Completed</p>
+          <p className="text-3xl font-extrabold text-emerald-700 mt-1">{stats.done}</p>
+          <p className="text-[11px] text-emerald-600/70 mt-1">finished on site</p>
+        </div>
+
+        <div className="bg-white border border-amber-200 rounded-2xl p-4">
+          <p className="text-xs font-bold text-amber-700">Materials To Order</p>
+          <p className="text-3xl font-extrabold text-amber-700 mt-1">
+            {materialCounts['To Order'] || 0}
+          </p>
+          <button
+            onClick={() => {
+              setMaterialFilter('To Order');
+              setActiveTab('materials');
+            }}
+            className="text-[11px] font-bold text-[#335DFF] hover:underline mt-1"
+          >
+            View Materials →
+          </button>
+        </div>
+      </div>
+
+      {/* Stage Cards */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+        <h2 className="text-base font-extrabold text-slate-900">Progress by Category</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {stats.byStage.map((s) => (
+            <button
+              key={s.stage}
+              onClick={() => {
+                setFilterStage(s.stage);
+                setActiveTab('tasks');
+              }}
+              className="text-left p-3.5 rounded-xl border border-slate-200 hover:border-[#335DFF] bg-slate-50/60 transition"
+            >
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-sm font-extrabold text-slate-900">{s.stage}</span>
+                <span
+                  className="text-[11px] font-extrabold px-2 py-0.5 rounded-full text-white"
+                  style={{ backgroundColor: getStageColor(s.stage) }}
+                >
+                  {s.pct}%
+                </span>
+              </div>
+              <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{ width: `${s.pct}%`, backgroundColor: getStageColor(s.stage) }}
+                />
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1.5">
+                {s.done}/{s.total} completed
+              </p>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  // ============================================================================
+  // RENDER: TASK BOARD (KANBAN — ONLY TOP "+ New Task" BUTTON)
+  // ============================================================================
+  const renderTasks = () => (
+    <div className="flex flex-col h-full p-5 md:p-6 overflow-y-auto">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h1 className="text-2xl font-extrabold text-slate-900">Task Board</h1>
+          <p className="text-xs text-slate-500">
+            Tap any card to manage materials, photos & comments
+          </p>
+        </div>
+        <button
+          onClick={() => openNewTask()}
+          className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-sm px-4 py-2.5 rounded-xl transition shadow-sm"
+        >
+          <Plus size={18} /> New Task
+        </button>
+      </div>
+
+      {/* Search & Category Filter Chips */}
       <div className="mb-4 space-y-2.5">
         <div className="relative">
           <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -1293,7 +1345,8 @@ export default function App() {
             className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
           />
         </div>
-        <div className="flex gap-2 overflow-x-auto pb-1 items-center">
+
+        <div className="flex gap-2 overflow-x-auto pb-1">
           {['All', ...STAGES].map((st) => {
             const active = filterStage === st;
             return (
@@ -1312,112 +1365,102 @@ export default function App() {
           })}
           <button
             onClick={() => setShowCategoriesModal(true)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-extrabold whitespace-nowrap border border-dashed border-[#335DFF] text-[#335DFF] bg-blue-50 hover:bg-[#335DFF] hover:text-white transition"
-            title="Add or delete categories"
+            className="px-3.5 py-1.5 rounded-full text-xs font-extrabold whitespace-nowrap border border-[#335DFF] text-[#335DFF] bg-blue-50 hover:bg-blue-100 transition inline-flex items-center gap-1"
           >
             <Plus size={13} /> Categories
           </button>
-          {filterArea !== 'All' && (
-            <button
-              onClick={() => setFilterArea('All')}
-              className="px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap bg-blue-100 text-blue-900 border border-[#335DFF]"
-            >
-              Area: {filterArea} ✕
-            </button>
-          )}
         </div>
       </div>
 
       {/* Kanban Columns */}
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-3 gap-4 overflow-y-auto pb-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 flex-1 items-start">
         {STATUSES.map((status) => {
           const colTasks = filteredTasks.filter((t) => t.status === status);
           const sc = STATUS_COLORS[status];
           return (
             <div
               key={status}
-              className="bg-slate-100 border border-slate-200 rounded-2xl p-3 flex flex-col min-h-[260px]"
+              className="bg-slate-100/90 border border-slate-200 rounded-2xl p-3 space-y-3 min-h-[240px]"
             >
-              <div className="flex items-center justify-between mb-3 px-1">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: sc.dot }} />
-                  <h3 className="text-sm font-extrabold text-slate-900">{status}</h3>
-                  <span className="bg-white text-slate-700 text-xs font-extrabold px-2 py-0.5 rounded-full border border-slate-200">
-                    {colTasks.length}
-                  </span>
-                </div>
+              <div className="flex items-center gap-2 px-1">
+                <span
+                  className="w-2.5 h-2.5 rounded-full"
+                  style={{ backgroundColor: sc.dot }}
+                />
+                <h2 className="text-sm font-extrabold text-slate-900">{status}</h2>
+                <span className="text-xs font-bold bg-white border border-slate-200 text-slate-700 px-2 py-0.5 rounded-full">
+                  {colTasks.length}
+                </span>
               </div>
 
-              <div className="space-y-2.5 flex-1">
-                {colTasks.length === 0 ? (
-                  <div className="border border-dashed border-slate-300 rounded-xl p-6 text-center text-xs text-slate-400">
-                    No tasks
-                  </div>
-                ) : (
-                  colTasks.map((task) => {
-                    const isDone = task.status === 'Completed';
-                    const matList = isDone ? task.leftoverMaterials || [] : task.materials || [];
-                    const pr = PRIORITY_COLORS[task.priority] || PRIORITY_COLORS.Medium;
+              {colTasks.length === 0 ? (
+                <div className="border-2 border-dashed border-slate-300/80 rounded-xl p-6 text-center text-xs text-slate-400">
+                  No tasks
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {colTasks.map((t) => {
+                    const pr = PRIORITY_COLORS[t.priority] || PRIORITY_COLORS.Medium;
+                    const isDone = t.status === 'Completed';
+                    const matList = isDone ? t.leftoverMaterials || [] : t.materials || [];
                     return (
                       <button
-                        key={task.id}
-                        onClick={() => setDetailTaskId(task.id)}
-                        className="w-full text-left bg-white rounded-xl p-3.5 border border-slate-200 hover:border-[#335DFF]/60 hover:shadow-sm transition"
+                        key={t.id}
+                        onClick={() => setDetailTaskId(t.id)}
+                        className="w-full text-left bg-white border border-slate-200 hover:border-[#335DFF] rounded-xl p-3.5 shadow-sm transition space-y-2"
                       >
-                        <div className="flex items-center justify-between gap-2 mb-2">
+                        <div className="flex items-center justify-between gap-2">
                           <span
-                            className="text-[11px] font-extrabold px-2 py-0.5 rounded-md"
-                            style={{
-                              backgroundColor: `${getStageColor(task.stage)}18`,
-                              color: getStageColor(task.stage),
-                            }}
+                            className="text-[10px] font-extrabold px-2 py-0.5 rounded-full text-white"
+                            style={{ backgroundColor: getStageColor(t.stage) }}
                           >
-                            {task.stage}
+                            {t.stage}
                           </span>
                           <span
-                            className="text-[10px] font-bold px-2 py-0.5 rounded-md"
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-full"
                             style={{ backgroundColor: pr.bg, color: pr.text }}
                           >
-                            {task.priority}
+                            {t.priority}
                           </span>
                         </div>
-
-                        <p className="text-sm font-bold text-slate-900 leading-snug">{task.title}</p>
-                        <p className="text-xs text-slate-500 flex items-center gap-1 mt-1.5">
-                          <MapPin size={12} /> {task.area}
+                        <p className="text-sm font-extrabold text-slate-900 leading-snug">
+                          {t.title}
                         </p>
-
+                        <p className="text-xs text-slate-500 flex items-center gap-1">
+                          <MapPin size={12} /> {t.area}
+                        </p>
                         {matList.length > 0 && (
                           <div
-                            className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md mt-2 ${
-                              isDone ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'
+                            className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                              isDone
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-blue-50 text-[#335DFF]'
                             }`}
                           >
-                            <Package size={12} />
-                            {matList.length} {isDone ? 'leftover' : 'required'} item(s)
+                            <Package size={11} />
+                            {matList.length} {isDone ? 'leftover item(s)' : 'required item(s)'}
                           </div>
                         )}
-
-                        <div className="flex items-center justify-between border-t border-slate-100 mt-3 pt-2 text-[11px] text-slate-500">
-                          <span className="font-semibold">{task.assignee || 'Unassigned'}</span>
-                          <div className="flex items-center gap-2.5 font-bold text-slate-600">
-                            {(task.photos || []).length > 0 && (
+                        <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1.5 border-t border-slate-100">
+                          <span className="font-semibold text-slate-600">{t.assignee || '—'}</span>
+                          <div className="flex items-center gap-2">
+                            {(t.photos?.length || 0) > 0 && (
                               <span className="inline-flex items-center gap-0.5">
-                                <Camera size={12} /> {task.photos.length}
+                                <Camera size={11} /> {t.photos.length}
                               </span>
                             )}
-                            {(task.comments || []).length > 0 && (
+                            {(t.comments?.length || 0) > 0 && (
                               <span className="inline-flex items-center gap-0.5">
-                                <MessageSquare size={12} /> {task.comments.length}
+                                <MessageSquare size={11} /> {t.comments.length}
                               </span>
                             )}
                           </div>
                         </div>
                       </button>
                     );
-                  })
-                )}
-              </div>
+                  })}
+                </div>
+              )}
             </div>
           );
         })}
@@ -1426,7 +1469,7 @@ export default function App() {
   );
 
   // ============================================================================
-  // RENDER: MATERIALS CONTROL TAB (TO ORDER, ON JOBSITE, LEFTOVER, SUPPLY)
+  // RENDER: MATERIALS CONTROL TAB (TO ORDER, ON JOBSITE, LEFTOVER)
   // ============================================================================
   const renderMaterials = () => (
     <div className="flex flex-col h-full p-5 md:p-6 overflow-y-auto">
@@ -1434,28 +1477,49 @@ export default function App() {
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">Material Control</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Track To Order, On Jobsite, Leftover & Supply — auto-linked to every task&apos;s required materials
+            Track To Order, On Jobsite & Leftover — auto-linked to every task&apos;s required materials
           </p>
         </div>
-        <button
-          onClick={() => openNewMaterialModal(materialFilter === 'All' ? 'To Order' : materialFilter)}
-          className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-sm px-4 py-2.5 rounded-xl transition shadow-sm"
-        >
-          <Plus size={18} /> Add Material
-        </button>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex bg-white border border-slate-200 rounded-xl p-1 shadow-sm">
+            <button
+              onClick={() => setMaterialViewMode('cards')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                materialViewMode === 'cards'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+              title="Cards view"
+            >
+              <LayoutGrid size={14} /> Cards
+            </button>
+            <button
+              onClick={() => setMaterialViewMode('list')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                materialViewMode === 'list'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+              title="List view"
+            >
+              <List size={14} /> List
+            </button>
+          </div>
+          <button
+            onClick={() => openNewMaterialModal(materialFilter === 'All' ? 'To Order' : materialFilter)}
+            className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-sm px-4 py-2.5 rounded-xl transition shadow-sm"
+          >
+            <Plus size={18} /> Add Material
+          </button>
+        </div>
       </div>
 
       {/* KPI Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
         {MATERIAL_CATEGORIES.map((cat) => {
           const meta = MATERIAL_META[cat];
           const active = materialFilter === cat;
-          const Icon =
-            cat === 'To Order'
-              ? ShoppingCart
-              : cat === 'Supply'
-              ? Wrench
-              : Package;
+          const Icon = cat === 'To Order' ? ShoppingCart : Package;
           return (
             <button
               key={cat}
@@ -1468,7 +1532,12 @@ export default function App() {
             >
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-xs font-extrabold text-slate-600">{meta.label}</span>
-                <Icon size={15} style={{ color: meta.dot }} />
+                <span
+                  className="p-1.5 rounded-lg"
+                  style={{ backgroundColor: meta.bg, color: meta.text }}
+                >
+                  <Icon size={14} />
+                </span>
               </div>
               <p className="text-2xl font-extrabold text-slate-900">{materialCounts[cat] || 0}</p>
               <p className="text-[11px] text-slate-400 mt-0.5">{meta.sub}</p>
@@ -1484,7 +1553,7 @@ export default function App() {
           <input
             value={materialSearch}
             onChange={(e) => setMaterialSearch(e.target.value)}
-            placeholder="Search material, size, room, or task..."
+            placeholder="Search material, size, location, or linked task..."
             className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
           />
         </div>
@@ -1508,120 +1577,263 @@ export default function App() {
         </div>
       </div>
 
-      {/* Unified Materials List */}
-      {filteredMaterials.length === 0 ? (
+      {/* Unified Materials View (Grouped by Material Name, Sizes Inside) */}
+      {groupedMaterials.length === 0 ? (
         <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-10 text-center text-sm text-slate-400">
           No materials found in this view. Add one with <strong>+ Add Material</strong> or add required materials inside any task.
         </div>
-      ) : (
+      ) : materialViewMode === 'cards' ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pb-6">
-          {filteredMaterials.map((item) => {
-            const meta = MATERIAL_META[item.category] || MATERIAL_META['To Order'];
-            return (
-              <div
-                key={item.id}
-                className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col gap-3 hover:border-slate-300 transition"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
-                      <span
-                        className="text-[10px] font-extrabold px-2 py-0.5 rounded-full"
-                        style={{ backgroundColor: meta.bg, color: meta.text }}
-                      >
-                        {item.category}
-                      </span>
-                      {item.source === 'task' ? (
-                        <button
-                          onClick={() => setDetailTaskId(item.taskId)}
-                          className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-[#335DFF] border border-blue-200 hover:bg-blue-100 transition"
-                          title="Open linked task"
-                        >
-                          <Layers size={10} />
-                          Linked: {item.taskTitle}
-                        </button>
-                      ) : (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">
-                          Manual Inventory
-                        </span>
-                      )}
-                    </div>
-
-                    <h3 className="text-sm font-extrabold text-slate-900 leading-snug">
-                      {item.type}
-                    </h3>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mt-1">
-                      {item.size && <span>Size: <strong className="text-slate-700">{item.size}</strong></span>}
-                      <span>Qty: <strong className="text-slate-900">{item.quantity}</strong></span>
-                      {item.location && (
-                        <span className="inline-flex items-center gap-0.5">
-                          <MapPin size={11} /> {item.location}
-                        </span>
-                      )}
-                    </div>
-                    {item.notes && (
-                      <p className="text-xs text-slate-500 mt-1.5">{item.notes}</p>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1 shrink-0">
-                    {item.source === 'manual' && (
-                      <button
-                        onClick={() => openEditMaterialModal(item)}
-                        className="p-1.5 text-slate-400 hover:text-slate-800 rounded-lg"
-                        title="Edit material"
-                      >
-                        <Edit3 size={15} />
-                      </button>
-                    )}
-                    <button
-                      onClick={() =>
-                        item.source === 'manual'
-                          ? setConfirmDelete({
-                              type: 'manualMaterial',
-                              id: item.id,
-                              label: item.type,
-                            })
-                          : setConfirmDelete({
-                              type: 'taskMaterial',
-                              taskId: item.taskId,
-                              taskField: item.taskField,
-                              matId: item.matId,
-                              label: `${item.type} (from ${item.taskTitle})`,
-                            })
-                      }
-                      className="p-1.5 text-slate-400 hover:text-red-500 rounded-lg"
-                      title="Delete material"
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </div>
+          {groupedMaterials.map((group) => (
+            <div
+              key={group.key}
+              className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col gap-3 hover:border-slate-300 transition"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 leading-snug">
+                    {group.name}
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    {group.variants.length}{' '}
+                    {group.variants.length === 1 ? 'size / status' : 'sizes / statuses'}
+                  </p>
                 </div>
-
-                {/* Quick Status Switcher (Syncs back to Linked Task automatically) */}
-                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
-                  {MATERIAL_CATEGORIES.map((cat) => {
-                    const active = item.category === cat;
-                    const cMeta = MATERIAL_META[cat];
-                    return (
-                      <button
-                        key={cat}
-                        onClick={() => handleMoveMaterialCategory(item, cat)}
-                        className={`flex-1 min-w-[78px] py-1.5 px-2 rounded-lg text-[10px] font-extrabold border transition ${
-                          active
-                            ? 'border-transparent shadow-sm'
-                            : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
-                        }`}
-                        style={active ? { backgroundColor: cMeta.bg, color: cMeta.text } : undefined}
-                      >
-                        {cat}
-                      </button>
-                    );
-                  })}
-                </div>
+                <button
+                  onClick={() => {
+                    setEditingMaterialId(null);
+                    setMaterialForm({
+                      type: group.name,
+                      size: '',
+                      quantity: '',
+                      category: materialFilter === 'All' ? 'To Order' : materialFilter,
+                      location: '',
+                      notes: '',
+                    });
+                    setShowMaterialModal(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#335DFF] bg-blue-50 hover:bg-blue-100 px-2.5 py-1 rounded-lg transition shrink-0"
+                >
+                  <Plus size={12} /> Add Qty / Size
+                </button>
               </div>
-            );
-          })}
+
+              <div className="space-y-2">
+                {group.variants.map((variant) => {
+                  const meta = MATERIAL_META[variant.category] || MATERIAL_META['To Order'];
+                  const primary = variant.entries[0];
+                  return (
+                    <div
+                      key={variant.id}
+                      className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <span className="text-xs font-extrabold text-slate-900 bg-white border border-slate-200 px-2 py-0.5 rounded-md">
+                            {variant.size || 'Standard'}
+                          </span>
+                          <span className="text-xs font-extrabold text-[#335DFF]">
+                            {variant.totalQty}
+                          </span>
+                          <span
+                            className="text-[10px] font-extrabold px-2 py-0.5 rounded-full"
+                            style={{ backgroundColor: meta.bg, color: meta.text }}
+                          >
+                            {variant.category}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {variant.entries.length === 1 && primary.source === 'manual' && (
+                            <button
+                              onClick={() => openEditMaterialModal(primary)}
+                              className="p-1 text-slate-400 hover:text-slate-800 rounded-md"
+                              title="Edit"
+                            >
+                              <Edit3 size={13} />
+                            </button>
+                          )}
+                          {variant.entries.length === 1 && (
+                            <button
+                              onClick={() =>
+                                primary.source === 'manual'
+                                  ? setConfirmDelete({
+                                      type: 'manualMaterial',
+                                      id: primary.id,
+                                      label: `${primary.type} (${primary.size || 'Standard'})`,
+                                    })
+                                  : setConfirmDelete({
+                                      type: 'taskMaterial',
+                                      taskId: primary.taskId,
+                                      taskField: primary.taskField,
+                                      matId: primary.matId,
+                                      label: `${primary.type} (from ${primary.taskTitle})`,
+                                    })
+                              }
+                              className="p-1 text-slate-400 hover:text-red-500 rounded-md"
+                              title="Delete"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Linked Tasks / Sources */}
+                      <div className="flex flex-wrap gap-1.5">
+                        {variant.entries.map((entry) =>
+                          entry.source === 'task' ? (
+                            <button
+                              key={entry.id}
+                              onClick={() => setDetailTaskId(entry.taskId)}
+                              className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-[#335DFF] border border-blue-200 hover:bg-blue-50 transition"
+                            >
+                              <Layers size={10} />
+                              {entry.taskTitle} ({entry.quantity})
+                            </button>
+                          ) : (
+                            <span
+                              key={entry.id}
+                              className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-slate-500 border border-slate-200"
+                            >
+                              Manual ({entry.quantity})
+                              {entry.location ? ` • ${entry.location}` : ''}
+                            </span>
+                          )
+                        )}
+                      </div>
+
+                      {/* Quick Status Switcher for this size */}
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {MATERIAL_CATEGORIES.map((cat) => {
+                          const active = variant.category === cat;
+                          const cMeta = MATERIAL_META[cat];
+                          return (
+                            <button
+                              key={cat}
+                              onClick={() =>
+                                variant.entries.forEach((e) => handleMoveMaterialCategory(e, cat))
+                              }
+                              className={`flex-1 min-w-[70px] py-1 px-2 rounded-md text-[10px] font-extrabold border transition ${
+                                active
+                                  ? 'border-transparent shadow-sm'
+                                  : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-100'
+                              }`}
+                              style={
+                                active ? { backgroundColor: cMeta.bg, color: cMeta.text } : undefined
+                              }
+                            >
+                              {cat}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden mb-6 shrink-0">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-4 py-3 font-extrabold">Material</th>
+                  <th className="px-3 py-3 font-extrabold">Sizes &amp; Total Qty</th>
+                  <th className="px-3 py-3 font-extrabold">Status</th>
+                  <th className="px-3 py-3 font-extrabold">Linked Tasks / Source</th>
+                  <th className="px-4 py-3 font-extrabold text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {groupedMaterials.map((group) => (
+                  <tr key={group.key} className="hover:bg-slate-50 transition align-top">
+                    <td className="px-4 py-3 font-extrabold text-slate-900 whitespace-nowrap">
+                      {group.name}
+                    </td>
+                    <td className="px-3 py-3 space-y-1">
+                      {group.variants.map((v) => (
+                        <div key={v.id} className="flex items-center gap-2 whitespace-nowrap">
+                          <span className="font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">
+                            {v.size || 'Standard'}
+                          </span>
+                          <span className="font-extrabold text-[#335DFF]">{v.totalQty}</span>
+                        </div>
+                      ))}
+                    </td>
+                    <td className="px-3 py-3 space-y-1">
+                      {group.variants.map((v) => {
+                        const meta = MATERIAL_META[v.category] || MATERIAL_META['To Order'];
+                        return (
+                          <div key={v.id}>
+                            <select
+                              value={v.category}
+                              onChange={(e) =>
+                                v.entries.forEach((entry) =>
+                                  handleMoveMaterialCategory(entry, e.target.value)
+                                )
+                              }
+                              className="text-[10px] font-extrabold px-2 py-0.5 rounded-full border-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
+                              style={{ backgroundColor: meta.bg, color: meta.text }}
+                            >
+                              {MATERIAL_CATEGORIES.map((cat) => (
+                                <option key={cat} value={cat}>
+                                  {cat}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </td>
+                    <td className="px-3 py-3 space-y-1">
+                      {group.variants.map((v) => (
+                        <div key={v.id} className="flex flex-wrap gap-1">
+                          {v.entries.map((entry) =>
+                            entry.source === 'task' ? (
+                              <button
+                                key={entry.id}
+                                onClick={() => setDetailTaskId(entry.taskId)}
+                                className="inline-flex items-center gap-1 text-[10px] font-bold text-[#335DFF] hover:underline"
+                              >
+                                <Layers size={10} />
+                                {entry.taskTitle} ({entry.quantity})
+                              </button>
+                            ) : (
+                              <span key={entry.id} className="text-[10px] text-slate-500">
+                                Manual ({entry.quantity})
+                              </span>
+                            )
+                          )}
+                        </div>
+                      ))}
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <button
+                        onClick={() => {
+                          setEditingMaterialId(null);
+                          setMaterialForm({
+                            type: group.name,
+                            size: '',
+                            quantity: '',
+                            category: materialFilter === 'All' ? 'To Order' : materialFilter,
+                            location: '',
+                            notes: '',
+                          });
+                          setShowMaterialModal(true);
+                        }}
+                        className="inline-flex items-center gap-1 text-[10px] font-bold text-[#335DFF] bg-blue-50 hover:bg-blue-100 px-2.5 py-1 rounded-lg"
+                      >
+                        <Plus size={11} /> Add
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>
@@ -1681,7 +1893,7 @@ export default function App() {
                     if (existing) {
                       setSelectedPinId(existing.id);
                     } else {
-                      setNewPinForm({ label: room.label, area: room.label, stage: 'Drywall' });
+                      setNewPinForm({ label: room.label, area: room.label, stage: STAGES[0] || 'Drywall' });
                       setShowAddPinModal(true);
                     }
                   }}
@@ -1900,7 +2112,7 @@ export default function App() {
             <div className="flex-1 h-2.5 bg-slate-200 rounded-full overflow-hidden">
               <div
                 className="h-full rounded-full transition-all"
-                style={{ width: `${s.pct}%`, backgroundColor: STAGE_COLORS[s.stage] }}
+                style={{ width: `${s.pct}%`, backgroundColor: getStageColor(s.stage) }}
               />
             </div>
             <span className="w-10 text-right text-xs font-extrabold text-slate-900">{s.pct}%</span>
@@ -1913,7 +2125,7 @@ export default function App() {
 
       <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-3">
         <h2 className="text-base font-extrabold text-slate-900">Material Control Summary</h2>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {MATERIAL_CATEGORIES.map((cat) => {
             const meta = MATERIAL_META[cat];
             return (
@@ -2085,11 +2297,26 @@ export default function App() {
                   Material Name / Type *
                 </label>
                 <input
+                  list="vd-material-catalog"
                   value={materialForm.type}
                   onChange={(e) => setMaterialForm((p) => ({ ...p, type: e.target.value }))}
-                  placeholder="e.g., Drywall Screws, 5/8 Type X..."
+                  placeholder="Pick existing or type new..."
                   className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
                 />
+                {materialCatalog.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mt-1.5">
+                    {materialCatalog.slice(0, 6).map((c) => (
+                      <button
+                        key={c.key}
+                        type="button"
+                        onClick={() => setMaterialForm((p) => ({ ...p, type: c.name }))}
+                        className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 hover:bg-blue-50 hover:text-[#335DFF] text-slate-600 transition"
+                      >
+                        {c.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -2103,6 +2330,20 @@ export default function App() {
                     placeholder="e.g., 10', 1-1/4&quot;"
                     className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#335DFF]"
                   />
+                  {getSavedSizesForType(materialForm.type).length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {getSavedSizesForType(materialForm.type).map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => setMaterialForm((p) => ({ ...p, size: sz }))}
+                          className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-[#335DFF] hover:bg-blue-100"
+                        >
+                          {sz}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-extrabold text-slate-600 uppercase mb-1">
@@ -2324,10 +2565,11 @@ export default function App() {
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                       <input
+                        list="vd-material-catalog"
                         value={matInput.type}
                         onChange={(e) => setMatInput((p) => ({ ...p, type: e.target.value }))}
                         onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addMaterialToForm())}
-                        placeholder="Type (e.g., Drywall 5/8)"
+                        placeholder="Pick or type new..."
                         className="sm:col-span-5 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs"
                       />
                       <input
@@ -2352,6 +2594,36 @@ export default function App() {
                         <Plus size={14} /> Add
                       </button>
                     </div>
+                    {materialCatalog.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-bold text-slate-500">Saved:</span>
+                        {materialCatalog.slice(0, 8).map((c) => (
+                          <button
+                            key={c.key}
+                            type="button"
+                            onClick={() => setMatInput((p) => ({ ...p, type: c.name }))}
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-slate-200 hover:border-[#335DFF] hover:text-[#335DFF] transition"
+                          >
+                            {c.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {getSavedSizesForType(matInput.type).length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-bold text-slate-500">Saved sizes:</span>
+                        {getSavedSizesForType(matInput.type).map((sz) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => setMatInput((p) => ({ ...p, size: sz }))}
+                            className="text-[10px] font-bold px-2 py-0.5 rounded bg-white border border-blue-200 text-[#335DFF] hover:bg-blue-50 transition"
+                          >
+                            {sz}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     {list.length > 0 && (
                       <div className="space-y-1.5">
                         {list.map((m) => (
@@ -2567,10 +2839,11 @@ export default function App() {
                     ))}
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                       <input
+                        list="vd-material-catalog"
                         value={detailMatInput.type}
                         onChange={(e) => setDetailMatInput((p) => ({ ...p, type: e.target.value }))}
                         onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addMaterialToDetail(detailTask))}
-                        placeholder="Type (e.g., Drywall 5/8)"
+                        placeholder="Pick or type new..."
                         className="sm:col-span-5 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs"
                       />
                       <input
@@ -2595,6 +2868,36 @@ export default function App() {
                         <Plus size={14} /> Add
                       </button>
                     </div>
+                    {materialCatalog.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-bold text-slate-500">Saved:</span>
+                        {materialCatalog.slice(0, 8).map((c) => (
+                          <button
+                            key={c.key}
+                            type="button"
+                            onClick={() => setDetailMatInput((p) => ({ ...p, type: c.name }))}
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-slate-200 hover:border-[#335DFF] hover:text-[#335DFF] transition"
+                          >
+                            {c.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {getSavedSizesForType(detailMatInput.type).length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-bold text-slate-500">Saved sizes:</span>
+                        {getSavedSizesForType(detailMatInput.type).map((sz) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => setDetailMatInput((p) => ({ ...p, size: sz }))}
+                            className="text-[10px] font-bold px-2 py-0.5 rounded bg-white border border-blue-200 text-[#335DFF] hover:bg-blue-50 transition"
+                          >
+                            {sz}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })()}
@@ -2879,6 +3182,13 @@ export default function App() {
           {toastMsg}
         </div>
       )}
+
+      {/* Shared autocomplete catalog for material inputs */}
+      <datalist id="vd-material-catalog">
+        {materialCatalog.map((c) => (
+          <option key={c.key} value={c.name} />
+        ))}
+      </datalist>
     </div>
   );
 }

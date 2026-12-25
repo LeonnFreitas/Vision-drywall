@@ -2837,6 +2837,9 @@ export default function App() {
         note: '',
         photos: [],
         files: [],
+        linkedTaskIds: [],
+        linkedMaterialIds: [],
+        linkedToolIds: [],
       };
       setPins((prev) => [...prev, newPin]);
       setActivePinId(newPin.id);
@@ -3363,7 +3366,13 @@ export default function App() {
               </svg>
 
               {/* Note & Photo Pins Layer */}
-              {bpPins.map((p) => (
+              {bpPins.map((p) => {
+                const taskCount = p.linkedTaskIds?.length || 0;
+                const matCount = p.linkedMaterialIds?.length || 0;
+                const toolCount = p.linkedToolIds?.length || 0;
+                const photoCount = p.photos?.length || 0;
+                const fileCount = p.files?.length || 0;
+                return (
                 <div
                   key={p.id}
                   style={{ left: `${p.x}%`, top: `${p.y}%` }}
@@ -3384,266 +3393,158 @@ export default function App() {
                   }}
                   className="absolute -translate-x-1/2 -translate-y-full flex flex-col items-center cursor-pointer z-10"
                 >
-                  <span
-                    className="text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow whitespace-nowrap flex items-center gap-1"
+                  <div
+                    className="text-white text-[10px] font-bold px-2 py-0.5 rounded-md shadow-md whitespace-nowrap flex items-center gap-1 border border-white/25"
                     style={{ backgroundColor: p.color || '#335DFF' }}
                   >
-                    {p.label}
-                    {p.photos?.length > 0 && <span className="text-white/90">({p.photos.length} 📷)</span>}
-                    {p.files?.length > 0 && <span className="text-white/90">({p.files.length} PDF)</span>}
-                  </span>
+                    <span>{p.label}</span>
+                    {photoCount > 0 && (
+                      <span className="bg-black/25 px-1 rounded text-[9px]">{photoCount}📷</span>
+                    )}
+                    {fileCount > 0 && (
+                      <span className="bg-black/25 px-1 rounded text-[9px]">{fileCount} PDF</span>
+                    )}
+                    {taskCount > 0 && (
+                      <span className="bg-white/25 px-1 rounded text-[9px]">{taskCount}T</span>
+                    )}
+                    {matCount > 0 && (
+                      <span className="bg-white/25 px-1 rounded text-[9px]">{matCount}M</span>
+                    )}
+                    {toolCount > 0 && (
+                      <span className="bg-white/25 px-1 rounded text-[9px]">{toolCount}🔧</span>
+                    )}
+                  </div>
                   <MapPin
-                    size={20}
+                    size={22}
                     className="drop-shadow"
                     style={{ color: p.color || '#FBBF24', fill: p.color || '#FBBF24' }}
                   />
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Active Pin Note & Photos Modal */}
-        {activePin && (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-3">
-            <div className="bg-white w-full max-w-md max-h-[90vh] rounded-2xl shadow-2xl overflow-hidden flex flex-col">
-              <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
-                <h3 className="font-bold">Blueprint Pin Note</h3>
-                <button onClick={() => setActivePinId(null)} className="cursor-pointer"><X size={18} /></button>
-              </div>
-              <div className="p-5 space-y-3 text-xs overflow-y-auto">
-                <div>
-                  <label className="block font-bold text-slate-600 mb-1">Pin Title</label>
-                  <input
-                    value={activePin.label || ''}
-                    onChange={(e) =>
-                      setPins((prev) =>
-                        prev.map((x) => (x.id === activePin.id ? { ...x, label: e.target.value } : x))
-                      )
-                    }
-                    className="w-full px-3 py-2 border rounded-xl font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-600 mb-1.5">Pin Color</label>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {['#FBBF24', '#EF4444', '#F97316', '#10B981', '#335DFF', '#8B5CF6', '#EC4899', '#0F172A'].map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() =>
-                          setPins((prev) =>
-                            prev.map((x) => (x.id === activePin.id ? { ...x, color: c } : x))
-                          )
-                        }
-                        style={{ backgroundColor: c }}
-                        className={`w-6 h-6 rounded-full cursor-pointer border-2 transition ${
-                          (activePin.color || '#FBBF24') === c ? 'border-slate-900 scale-110' : 'border-white shadow'
-                        }`}
-                      />
-                    ))}
-                    <label
-                      title="Pick custom pin color"
-                      className="w-6 h-6 rounded-full border-2 border-dashed border-slate-400 flex items-center justify-center text-xs font-bold text-slate-600 cursor-pointer hover:border-slate-900 relative overflow-hidden"
-                    >
-                      +
-                      <input
-                        type="color"
-                        value={activePin.color || '#FBBF24'}
-                        onChange={(e) =>
-                          setPins((prev) =>
-                            prev.map((x) => (x.id === activePin.id ? { ...x, color: e.target.value } : x))
-                          )
-                        }
-                        className="absolute inset-0 opacity-0 cursor-pointer"
-                      />
-                    </label>
+                );
+              })}
                   </div>
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-600 mb-1">Annotation / Note</label>
-                  <textarea
-                    rows={4}
-                    value={activePin.note || ''}
-                    onChange={(e) =>
-                      setPins((prev) =>
-                        prev.map((x) => (x.id === activePin.id ? { ...x, note: e.target.value } : x))
-                      )
-                    }
-                    placeholder="Write details, measurements, RFI notes..."
-                    className="w-full px-3 py-2 border rounded-xl"
-                  />
-                </div>
 
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="font-bold text-slate-600">Photos ({activePin.photos?.length || 0})</label>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        ref={bpPinPhotoRef}
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          const reader = new FileReader();
-                          reader.onload = () => {
-                            setPins((prev) =>
-                              prev.map((x) =>
-                                x.id === activePin.id
-                                  ? { ...x, photos: [...(x.photos || []), { id: genId('ph'), url: reader.result }] }
-                                  : x
-                              )
-                            );
-                            showToast('Photo added from album!');
-                          };
-                          reader.readAsDataURL(file);
-                          e.target.value = '';
-                        }}
-                      />
-                      <input
-                        ref={bpPinCameraRef}
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          const reader = new FileReader();
-                          reader.onload = () => {
-                            setPins((prev) =>
-                              prev.map((x) =>
-                                x.id === activePin.id
-                                  ? { ...x, photos: [...(x.photos || []), { id: genId('ph'), url: reader.result }] }
-                                  : x
-                              )
-                            );
-                            showToast('Photo attached to pin!');
-                          };
-                          reader.readAsDataURL(file);
-                          e.target.value = '';
-                        }}
-                      />
+                  {/* Link Existing Materials */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-600 text-[11px]">Materials ({(activePin.linkedMaterialIds || []).length})</span>
                       <button
                         type="button"
-                        onClick={() => bpPinPhotoRef.current?.click()}
-                        className="inline-flex items-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer"
+                        onClick={() => { setActivePinId(null); setActiveTab('materials'); }}
+                        className="text-[10px] font-bold text-[#335DFF] hover:underline cursor-pointer"
                       >
-                        <Upload size={12} /> Photo Album
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => bpPinCameraRef.current?.click()}
-                        className="inline-flex items-center gap-1 bg-slate-900 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer"
-                      >
-                        <Upload size={12} /> Camera
+                        Open Tab →
                       </button>
                     </div>
-                  </div>
-                  {(activePin.photos || []).length > 0 && (
-                    <div className="grid grid-cols-2 gap-2">
-                      {activePin.photos.map((ph) => (
-                        <div key={ph.id} className="relative group rounded-lg overflow-hidden border">
-                          <img src={ph.url} alt="Pin attachment" className="w-full h-28 object-cover" />
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        const mid = e.target.value;
+                        if (!mid || (activePin.linkedMaterialIds || []).includes(mid)) return;
+                        setPins((prev) =>
+                          prev.map((x) =>
+                            x.id === activePin.id
+                              ? { ...x, linkedMaterialIds: [...(x.linkedMaterialIds || []), mid] }
+                              : x
+                          )
+                        );
+                        showToast('Existing material linked!');
+                      }}
+                      className="w-full px-2.5 py-1.5 text-[11px] bg-slate-50 border border-slate-200 rounded-lg"
+                    >
+                      <option value="">+ Link existing material...</option>
+                      {inventory
+                        .filter((m) => !(activePin.linkedMaterialIds || []).includes(m.id))
+                        .map((m) => (
+                          <option key={m.id} value={m.id}>{m.type} {m.size ? `(${m.size})` : ''} — {m.quantity} [{m.status}]</option>
+                        ))}
+                    </select>
+                    {(activePin.linkedMaterialIds || []).map((mid) => {
+                      const m = inventory.find((x) => x.id === mid);
+                      if (!m) return null;
+                      return (
+                        <div key={mid} className="flex items-center justify-between bg-amber-50/60 border border-amber-100 rounded-lg px-2.5 py-1.5 text-[11px]">
+                          <span className="font-bold text-slate-800 truncate">{m.type} {m.size ? `(${m.size})` : ''} — {m.quantity}</span>
                           <button
                             type="button"
                             onClick={() =>
                               setPins((prev) =>
                                 prev.map((x) =>
                                   x.id === activePin.id
-                                    ? { ...x, photos: x.photos.filter((p) => p.id !== ph.id) }
+                                    ? { ...x, linkedMaterialIds: (x.linkedMaterialIds || []).filter((id) => id !== mid) }
                                     : x
                                 )
                               )
                             }
-                            className="absolute top-1 right-1 bg-slate-900/80 text-white p-1 rounded-full cursor-pointer"
+                            className="text-slate-400 hover:text-red-600 ml-2 cursor-pointer"
                           >
                             <X size={12} />
                           </button>
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* PDF Attachments */}
-                <div className="space-y-2 pt-2 border-t border-slate-100">
-                  <div className="flex items-center justify-between">
-                    <label className="font-bold text-slate-600">PDF Files ({activePin.files?.length || 0})</label>
-                    <input
-                      ref={bpPinPdfRef}
-                      type="file"
-                      accept="application/pdf,.pdf"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const reader = new FileReader();
-                        reader.onload = () => {
-                          setPins((prev) =>
-                            prev.map((x) =>
-                              x.id === activePin.id
-                                ? {
-                                    ...x,
-                                    files: [
-                                      ...(x.files || []),
-                                      { id: genId('pdf'), name: file.name, url: reader.result },
-                                    ],
-                                  }
-                                : x
-                            )
-                          );
-                          showToast(`PDF "${file.name}" attached!`);
-                        };
-                        reader.readAsDataURL(file);
-                        e.target.value = '';
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => bpPinPdfRef.current?.click()}
-                      className="inline-flex items-center gap-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer"
-                    >
-                      <Upload size={12} /> Add PDF
-                    </button>
+                      );
+                    })}
                   </div>
-                  {(activePin.files || []).length > 0 && (
-                    <div className="space-y-1.5">
-                      {activePin.files.map((f) => (
-                        <div
-                          key={f.id}
-                          className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2"
-                        >
-                          <a
-                            href={f.url}
-                            download={f.name}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="font-bold text-[#335DFF] hover:underline truncate flex-1 pr-2"
-                          >
-                            {f.name}
-                          </a>
+
+                  {/* Link Existing Tools */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-600 text-[11px]">Tools ({(activePin.linkedToolIds || []).length})</span>
+                      <button
+                        type="button"
+                        onClick={() => { setActivePinId(null); setActiveTab('tools'); }}
+                        className="text-[10px] font-bold text-[#335DFF] hover:underline cursor-pointer"
+                      >
+                        Open Tab →
+                      </button>
+                    </div>
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        const toolId = e.target.value;
+                        if (!toolId || (activePin.linkedToolIds || []).includes(toolId)) return;
+                        setPins((prev) =>
+                          prev.map((x) =>
+                            x.id === activePin.id
+                              ? { ...x, linkedToolIds: [...(x.linkedToolIds || []), toolId] }
+                              : x
+                          )
+                        );
+                        showToast('Existing tool linked!');
+                      }}
+                      className="w-full px-2.5 py-1.5 text-[11px] bg-slate-50 border border-slate-200 rounded-lg"
+                    >
+                      <option value="">+ Link existing tool...</option>
+                      {tools
+                        .filter((tl) => !(activePin.linkedToolIds || []).includes(tl.id))
+                        .map((tl) => (
+                          <option key={tl.id} value={tl.id}>{tl.name} {tl.brand ? `(${tl.brand})` : ''} — {tl.locationType === 'employee' ? tl.assignee : 'Shack'}</option>
+                        ))}
+                    </select>
+                    {(activePin.linkedToolIds || []).map((toolId) => {
+                      const tl = tools.find((x) => x.id === toolId);
+                      if (!tl) return null;
+                      return (
+                        <div key={toolId} className="flex items-center justify-between bg-indigo-50/60 border border-indigo-100 rounded-lg px-2.5 py-1.5 text-[11px]">
+                          <span className="font-bold text-slate-800 truncate">{tl.name} <span className="font-normal text-slate-500">({tl.locationType === 'employee' ? tl.assignee : 'Shack'})</span></span>
                           <button
                             type="button"
                             onClick={() =>
                               setPins((prev) =>
                                 prev.map((x) =>
                                   x.id === activePin.id
-                                    ? { ...x, files: (x.files || []).filter((fl) => fl.id !== f.id) }
+                                    ? { ...x, linkedToolIds: (x.linkedToolIds || []).filter((id) => id !== toolId) }
                                     : x
                                 )
                               )
                             }
-                            className="text-slate-400 hover:text-red-600 cursor-pointer"
+                            className="text-slate-400 hover:text-red-600 ml-2 cursor-pointer"
                           >
-                            <Trash2 size={13} />
+                            <X size={12} />
                           </button>
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-slate-100">

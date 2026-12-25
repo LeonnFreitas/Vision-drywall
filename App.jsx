@@ -2685,107 +2685,199 @@ export default function App() {
   const currentBp = blueprints.find((b) => b.id === selectedBpId) || blueprints[0] || null;
   const bpPins = pins.filter((p) => currentBp && p.bpId === currentBp.id);
 
-  const renderBlueprints = () => (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Blueprints</h1>
-          <p className="text-xs text-slate-500">{currentProject?.name} • Interactive floor plans with area pins</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <input
-            ref={bpUploadRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              const reader = new FileReader();
-              reader.onload = () => {
-                const newBp = { id: genId('bp'), projectId: selectedProjectId, name: file.name, url: reader.result };
-                setBlueprints((prev) => [newBp, ...prev]);
-                setSelectedBpId(newBp.id);
-                showToast('Blueprint uploaded!');
-              };
-              reader.readAsDataURL(file);
-            }}
-          />
-          <button
-            onClick={() => bpUploadRef.current?.click()}
-            className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-xs font-bold px-3 py-2 rounded-xl cursor-pointer"
-          >
-            <Upload size={14} /> Upload Plan
-          </button>
-          <button
-            onClick={() => setAddPinMode((v) => !v)}
-            disabled={!currentBp}
-            className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl cursor-pointer disabled:opacity-50 ${
-              addPinMode ? 'bg-amber-500 text-slate-950' : 'bg-[#335DFF] text-white'
-            }`}
-          >
-            <MapPin size={14} /> {addPinMode ? 'Tap plan to drop pin' : 'Add Pin'}
-          </button>
-        </div>
-      </div>
+  const getBpFileKind = (bp) => {
+    if (!bp) return 'image';
+    const name = String(bp.name || '').toLowerCase();
+    const mime = String(bp.mimeType || '').toLowerCase();
+    if (mime === 'application/pdf' || name.endsWith('.pdf') || String(bp.url || '').startsWith('data:application/pdf')) {
+      return 'pdf';
+    }
+    if (
+      /\.(dwg|dxf|dwf|rvt|nwd|ifc|pln)$/.test(name) ||
+      mime.includes('acad') ||
+      mime.includes('dwg') ||
+      mime.includes('dxf')
+    ) {
+      return 'cad';
+    }
+    if (/\.(png|jpe?g|webp|gif|svg|bmp|tiff?)$/.test(name) || mime.startsWith('image/') || String(bp.url || '').startsWith('data:image/')) {
+      return 'image';
+    }
+    return 'other';
+  };
 
-      <div className="flex flex-wrap items-center gap-2">
-        {blueprints.map((bp) => (
-          <button
-            key={bp.id}
-            onClick={() => setSelectedBpId(bp.id)}
-            className={`text-xs font-bold px-3 py-1.5 rounded-lg border cursor-pointer ${
-              currentBp?.id === bp.id ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-200 text-slate-700'
-            }`}
-          >
-            {bp.name}
-          </button>
-        ))}
-        {currentBp && (
-          <div className="ml-auto flex items-center gap-1">
-            <button onClick={() => setBpZoom((z) => Math.max(0.6, +(z - 0.2).toFixed(1)))} className="p-1.5 bg-white border rounded-lg cursor-pointer"><ZoomOut size={14} /></button>
-            <span className="text-xs font-bold px-2">{Math.round(bpZoom * 100)}%</span>
-            <button onClick={() => setBpZoom((z) => Math.min(2, +(z + 0.2).toFixed(1)))} className="p-1.5 bg-white border rounded-lg cursor-pointer"><ZoomIn size={14} /></button>
+  const renderBlueprints = () => {
+    const bpKind = getBpFileKind(currentBp);
+    const isImage = bpKind === 'image';
+
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-extrabold text-slate-900">Blueprints</h1>
+            <p className="text-xs text-slate-500">
+              {currentProject?.name} • Images, PDF, AutoCAD (.dwg / .dxf) &amp; BIM plans
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              ref={bpUploadRef}
+              type="file"
+              accept="image/*,.pdf,.dwg,.dxf,.dwf,.rvt,.ifc,.tif,.tiff"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                  const newBp = {
+                    id: genId('bp'),
+                    projectId: selectedProjectId,
+                    name: file.name,
+                    mimeType: file.type || '',
+                    size: file.size || 0,
+                    url: reader.result,
+                  };
+                  setBlueprints((prev) => [newBp, ...prev]);
+                  setSelectedBpId(newBp.id);
+                  setAddPinMode(false);
+                  showToast(`Blueprint "${file.name}" uploaded!`);
+                };
+                reader.readAsDataURL(file);
+                e.target.value = '';
+              }}
+            />
+            <button
+              onClick={() => bpUploadRef.current?.click()}
+              className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-xs font-bold px-3 py-2 rounded-xl cursor-pointer"
+            >
+              <Upload size={14} /> Upload Plan (PDF / CAD / Img)
+            </button>
+            <button
+              onClick={() => setAddPinMode((v) => !v)}
+              disabled={!currentBp || !isImage}
+              title={isImage ? 'Drop pin on image plan' : 'Pins are available on image blueprints'}
+              className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl cursor-pointer disabled:opacity-50 ${
+                addPinMode ? 'bg-amber-500 text-slate-950' : 'bg-[#335DFF] text-white'
+              }`}
+            >
+              <MapPin size={14} /> {addPinMode ? 'Tap plan to drop pin' : 'Add Pin'}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {blueprints.map((bp) => {
+            const kind = getBpFileKind(bp);
+            return (
+              <button
+                key={bp.id}
+                onClick={() => {
+                  setSelectedBpId(bp.id);
+                  setAddPinMode(false);
+                }}
+                className={`text-xs font-bold px-3 py-1.5 rounded-lg border cursor-pointer inline-flex items-center gap-1.5 ${
+                  currentBp?.id === bp.id ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-200 text-slate-700'
+                }`}
+              >
+                <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-slate-500/20">
+                  {kind === 'pdf' ? 'PDF' : kind === 'cad' ? 'CAD' : kind === 'image' ? 'IMG' : 'FILE'}
+                </span>
+                {bp.name}
+              </button>
+            );
+          })}
+          {currentBp && isImage && (
+            <div className="ml-auto flex items-center gap-1">
+              <button onClick={() => setBpZoom((z) => Math.max(0.6, +(z - 0.2).toFixed(1)))} className="p-1.5 bg-white border rounded-lg cursor-pointer"><ZoomOut size={14} /></button>
+              <span className="text-xs font-bold px-2">{Math.round(bpZoom * 100)}%</span>
+              <button onClick={() => setBpZoom((z) => Math.min(2, +(z + 0.2).toFixed(1)))} className="p-1.5 bg-white border rounded-lg cursor-pointer"><ZoomIn size={14} /></button>
+            </div>
+          )}
+          {currentBp && !isImage && (
+            <a
+              href={currentBp.url}
+              download={currentBp.name}
+              className="ml-auto inline-flex items-center gap-1.5 bg-white border border-slate-300 text-xs font-bold px-3 py-1.5 rounded-lg text-slate-800 hover:bg-slate-50"
+            >
+              <Download size={14} /> Download File
+            </a>
+          )}
+        </div>
+
+        {!currentBp ? (
+          <div className="bg-white border-2 border-dashed border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-500">
+            No blueprints uploaded for <b>{currentProject?.name}</b> yet. Click <b>Upload Plan</b> above to add Images, PDF or AutoCAD files.
+          </div>
+        ) : bpKind === 'pdf' ? (
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+            <iframe
+              src={currentBp.url}
+              title={currentBp.name}
+              className="w-full h-[70vh] border-0"
+            />
+          </div>
+        ) : bpKind === 'cad' || bpKind === 'other' ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
+            <div className="mx-auto w-14 h-14 rounded-2xl bg-slate-100 text-slate-700 flex items-center justify-center">
+              <MapIcon size={28} />
+            </div>
+            <div>
+              <h3 className="text-base font-extrabold text-slate-900">{currentBp.name}</h3>
+              <p className="text-xs text-slate-500 mt-1">
+                {bpKind === 'cad'
+                  ? 'AutoCAD / BIM files (.dwg, .dxf, .rvt, .ifc) cannot be previewed directly inside the browser. Download it to open in AutoCAD or DWG Viewer, or upload a PDF/PNG export for live viewing & pins.'
+                  : 'This file type is stored with your job site. Download it to open on your device.'}
+              </p>
+              {currentBp.size > 0 && (
+                <p className="text-[11px] font-bold text-slate-400 mt-1">
+                  Size: {(currentBp.size / (1024 * 1024)).toFixed(2)} MB
+                </p>
+              )}
+            </div>
+            <div className="pt-2">
+              <a
+                href={currentBp.url}
+                download={currentBp.name}
+                className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-xs px-4 py-2.5 rounded-xl"
+              >
+                <Download size={14} /> Download {currentBp.name}
+              </a>
+            </div>
+          </div>
+        ) : (
+          <div className="bg-slate-900 rounded-2xl overflow-auto border border-slate-700 p-2 max-h-[65vh]">
+            <div
+              className="relative inline-block origin-top-left cursor-crosshair"
+              style={{ transform: `scale(${bpZoom})` }}
+              onClick={(e) => {
+                if (!addPinMode) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const x = ((e.clientX - rect.left) / rect.width) * 100;
+                const y = ((e.clientY - rect.top) / rect.height) * 100;
+                const label = `Pin #${bpPins.length + 1}`;
+                setPins((prev) => [...prev, { id: genId('pin'), projectId: selectedProjectId, bpId: currentBp.id, x, y, label }]);
+                setAddPinMode(false);
+                showToast('Pin added!');
+              }}
+            >
+              <img src={currentBp.url} alt={currentBp.name} className="max-w-full rounded-lg block" />
+              {bpPins.map((p) => (
+                <div
+                  key={p.id}
+                  style={{ left: `${p.x}%`, top: `${p.y}%` }}
+                  className="absolute -translate-x-1/2 -translate-y-full flex flex-col items-center"
+                >
+                  <span className="bg-[#335DFF] text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow">{p.label}</span>
+                  <MapPin size={18} className="text-amber-400 fill-amber-400" />
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>
-
-      {!currentBp ? (
-        <div className="bg-white border-2 border-dashed border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-500">
-          No blueprints uploaded for <b>{currentProject?.name}</b> yet. Click <b>Upload Plan</b> above to add one.
-        </div>
-      ) : (
-        <div className="bg-slate-900 rounded-2xl overflow-auto border border-slate-700 p-2 max-h-[65vh]">
-          <div
-            className="relative inline-block origin-top-left cursor-crosshair"
-            style={{ transform: `scale(${bpZoom})` }}
-            onClick={(e) => {
-              if (!addPinMode) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const x = ((e.clientX - rect.left) / rect.width) * 100;
-              const y = ((e.clientY - rect.top) / rect.height) * 100;
-              const label = `Pin #${bpPins.length + 1}`;
-              setPins((prev) => [...prev, { id: genId('pin'), projectId: selectedProjectId, bpId: currentBp.id, x, y, label }]);
-              setAddPinMode(false);
-              showToast('Pin added!');
-            }}
-          >
-            <img src={currentBp.url} alt={currentBp.name} className="max-w-full rounded-lg block" />
-            {bpPins.map((p) => (
-              <div
-                key={p.id}
-                style={{ left: `${p.x}%`, top: `${p.y}%` }}
-                className="absolute -translate-x-1/2 -translate-y-full flex flex-col items-center"
-              >
-                <span className="bg-[#335DFF] text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow">{p.label}</span>
-                <MapPin size={18} className="text-amber-400 fill-amber-400" />
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
+    );
+  };
 
   // ============================================================================
   // RENDER: TO-DO LISTS

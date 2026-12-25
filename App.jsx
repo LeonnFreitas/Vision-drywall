@@ -33,6 +33,9 @@ import {
   Briefcase,
   Phone,
   Calendar,
+  Wrench,
+  BatteryCharging,
+  Receipt,
 } from 'lucide-react';
 
 // ============================================================================
@@ -81,6 +84,8 @@ const STORAGE_KEYS = {
   employees: 'vision_drywall_ipad_employees_v2',
   inventory: 'vision_drywall_ipad_inventory_v2',
   materialLogs: 'vision_drywall_ipad_mat_logs_v2',
+  tools: 'vision_drywall_ipad_tools_v1',
+  timesheets: 'vision_drywall_ipad_timesheets_v1',
   jobProgressMap: 'vision_drywall_ipad_job_progress_map_v1',
   jobProgressLegacy: 'vision_drywall_ipad_job_progress_v2',
 };
@@ -542,6 +547,41 @@ export default function App() {
     return saved.map((l) => (l.projectId ? l : { ...l, projectId: DEFAULT_PROJECT_ID }));
   });
 
+  const [allTools, setAllTools] = useState(() => {
+    const saved = readLocal(STORAGE_KEYS.tools, [
+      {
+        id: 'tool-1',
+        projectId: DEFAULT_PROJECT_ID,
+        name: 'Drywall Screwgun',
+        brand: 'DeWalt',
+        serial: 'DW-994821',
+        hasBattery: true,
+        batteryCount: 2,
+        locationType: 'shack',
+        assignee: '',
+        createdAt: new Date().toISOString(),
+      },
+      {
+        id: 'tool-2',
+        projectId: DEFAULT_PROJECT_ID,
+        name: 'Laser Level',
+        brand: 'Hilti',
+        serial: 'HL-302918',
+        hasBattery: true,
+        batteryCount: 1,
+        locationType: 'employee',
+        assignee: 'Marcos Silva',
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+    return saved.map((t) => (t.projectId ? t : { ...t, projectId: DEFAULT_PROJECT_ID }));
+  });
+
+  const [allTimesheets, setAllTimesheets] = useState(() => {
+    const saved = readLocal(STORAGE_KEYS.timesheets, []);
+    return saved.map((ts) => (ts.projectId ? ts : { ...ts, projectId: DEFAULT_PROJECT_ID }));
+  });
+
   const [allTodos, setAllTodos] = useState(() => {
     const saved = readLocal(STORAGE_KEYS.todos, [
       {
@@ -585,6 +625,8 @@ export default function App() {
   useEffect(() => writeLocal(STORAGE_KEYS.employees, employees), [employees]);
   useEffect(() => writeLocal(STORAGE_KEYS.inventory, allInventory), [allInventory]);
   useEffect(() => writeLocal(STORAGE_KEYS.materialLogs, allMaterialLogs), [allMaterialLogs]);
+  useEffect(() => writeLocal(STORAGE_KEYS.tools, allTools), [allTools]);
+  useEffect(() => writeLocal(STORAGE_KEYS.timesheets, allTimesheets), [allTimesheets]);
   useEffect(() => writeLocal(STORAGE_KEYS.todos, allTodos), [allTodos]);
   useEffect(() => writeLocal(STORAGE_KEYS.blueprints, allBlueprints), [allBlueprints]);
   useEffect(() => writeLocal(STORAGE_KEYS.pins, allPins), [allPins]);
@@ -602,6 +644,14 @@ export default function App() {
   const materialLogs = useMemo(
     () => allMaterialLogs.filter((l) => (l.projectId || DEFAULT_PROJECT_ID) === selectedProjectId),
     [allMaterialLogs, selectedProjectId]
+  );
+  const tools = useMemo(
+    () => allTools.filter((t) => (t.projectId || DEFAULT_PROJECT_ID) === selectedProjectId),
+    [allTools, selectedProjectId]
+  );
+  const timesheets = useMemo(
+    () => allTimesheets.filter((ts) => (ts.projectId || DEFAULT_PROJECT_ID) === selectedProjectId),
+    [allTimesheets, selectedProjectId]
   );
   const todos = useMemo(
     () => allTodos.filter((td) => (td.projectId || DEFAULT_PROJECT_ID) === selectedProjectId),
@@ -645,6 +695,22 @@ export default function App() {
       const others = prev.filter((l) => (l.projectId || DEFAULT_PROJECT_ID) !== selectedProjectId);
       const next = typeof updater === 'function' ? updater(current) : updater;
       return [...next.map((l) => (l.projectId ? l : { ...l, projectId: selectedProjectId })), ...others];
+    });
+  };
+  const setTools = (updater) => {
+    setAllTools((prev) => {
+      const current = prev.filter((t) => (t.projectId || DEFAULT_PROJECT_ID) === selectedProjectId);
+      const others = prev.filter((t) => (t.projectId || DEFAULT_PROJECT_ID) !== selectedProjectId);
+      const next = typeof updater === 'function' ? updater(current) : updater;
+      return [...next.map((t) => (t.projectId ? t : { ...t, projectId: selectedProjectId })), ...others];
+    });
+  };
+  const setTimesheets = (updater) => {
+    setAllTimesheets((prev) => {
+      const current = prev.filter((ts) => (ts.projectId || DEFAULT_PROJECT_ID) === selectedProjectId);
+      const others = prev.filter((ts) => (ts.projectId || DEFAULT_PROJECT_ID) !== selectedProjectId);
+      const next = typeof updater === 'function' ? updater(current) : updater;
+      return [...next.map((ts) => (ts.projectId ? ts : { ...ts, projectId: selectedProjectId })), ...others];
     });
   };
   const setTodos = (updater) => {
@@ -692,8 +758,11 @@ export default function App() {
   const [taskSearch, setTaskSearch] = useState('');
   const [filterStage, setFilterStage] = useState('All');
   const [matSearch, setMatSearch] = useState('');
+  const [toolSearch, setToolSearch] = useState('');
   const [empSearch, setEmpSearch] = useState('');
   const [empRoleFilter, setEmpRoleFilter] = useState('All');
+  const [tsSearch, setTsSearch] = useState('');
+  const [tsStatusFilter, setTsStatusFilter] = useState('All');
 
   // Modals & Forms
   const [showProjectModal, setShowProjectModal] = useState(false);
@@ -736,6 +805,35 @@ export default function App() {
     payRate: '',
     paySchedule: 'Bi-weekly (Friday)',
     experience: '',
+  });
+
+  // Tool Control Modal State
+  const [showToolModal, setShowToolModal] = useState(false);
+  const [editingTool, setEditingTool] = useState(null);
+  const [toolForm, setToolForm] = useState({
+    name: '',
+    brand: '',
+    serial: '',
+    hasBattery: false,
+    batteryCount: 1,
+    locationType: 'shack',
+    assignee: '',
+  });
+
+  // Timesheet Modal State
+  const [showTsModal, setShowTsModal] = useState(false);
+  const [editingTs, setEditingTs] = useState(null);
+  const [receiptTs, setReceiptTs] = useState(null);
+  const [tsForm, setTsForm] = useState({
+    employeeName: '',
+    date: new Date().toISOString().slice(0, 10),
+    period: '',
+    workDescription: '',
+    billingMode: 'sqft', // 'sqft' | 'hourly'
+    quantity: '',
+    rate: '',
+    status: 'Pending',
+    notes: '',
   });
 
   // Supplier Order (PO) Modal State
@@ -873,79 +971,37 @@ export default function App() {
 
   const detailTask = useMemo(() => tasks.find((t) => t.id === detailTaskId) || null, [tasks, detailTaskId]);
 
+  const selectedPoItems = useMemo(
+    () => toOrderItems.filter((m) => poSelectedIds.includes(m.id)),
+    [toOrderItems, poSelectedIds]
+  );
+
   // ============================================================================
-  // PROJECT / JOB SITE HANDLERS
+  // ACTION HANDLERS (PROJECTS, TASKS, MATERIALS, TOOLS, TIMESHEET, EMPLOYEES, PO)
   // ============================================================================
   const handleCreateProject = (e) => {
     e.preventDefault();
-    if (!newProjectForm.name.trim()) return;
+    const name = newProjectForm.name.trim();
+    if (!name) return;
     const newProj = {
       id: genId('proj'),
-      name: newProjectForm.name.trim(),
+      name,
       address: newProjectForm.address.trim(),
       createdAt: new Date().toISOString(),
     };
     setProjects((prev) => [...prev, newProj]);
-    setJobProgressMap((prev) => ({
-      ...prev,
-      [newProj.id]: createEmptyJobProgress(newProj.name, newProj.address),
-    }));
     setSelectedProjectId(newProj.id);
     setNewProjectForm({ name: '', address: '' });
     setShowProjectModal(false);
-    setDetailTaskId(null);
-    showToast(`Job site "${newProj.name}" created!`);
-  };
-
-  // ============================================================================
-  // TASK & MATERIAL HANDLERS
-  // ============================================================================
-  const addInventoryItem = (newItem, skipLog = false) => {
-    setInventory((prev) => {
-      const idx = prev.findIndex(
-        (m) =>
-          m.status === newItem.status &&
-          normalizeKey(m.type) === normalizeKey(newItem.type) &&
-          normalizeKey(m.size) === normalizeKey(newItem.size)
-      );
-      if (idx === -1) {
-        return [{ id: genId('inv'), projectId: selectedProjectId, ...newItem, createdAt: new Date().toISOString() }, ...prev];
-      }
-      const existing = prev[idx];
-      const a = parseQtyParts(existing.quantity);
-      const b = parseQtyParts(newItem.quantity);
-      const mergedQty = formatQty(a.num + b.num, a.unit || b.unit);
-      const mergedLoc =
-        newItem.location && !String(existing.location || '').toLowerCase().includes(newItem.location.toLowerCase())
-          ? existing.location
-            ? `${existing.location}, ${newItem.location}`
-            : newItem.location
-          : existing.location || newItem.location || '';
-      const next = [...prev];
-      next[idx] = {
-        ...existing,
-        quantity: mergedQty,
-        location: mergedLoc,
-        poNumber: newItem.poNumber || existing.poNumber || '',
-      };
-      return next;
-    });
-    if (!skipLog) {
-      const actionMap = {
-        to_order: 'Added to Order',
-        ordered: 'Ordered',
-        on_site: 'Received on Jobsite',
-        leftover: 'Moved to Leftover',
-      };
-      logMaterialAction(actionMap[newItem.status] || 'Updated', newItem);
-    }
+    showToast(`Job site "${name}" created!`);
   };
 
   const openNewTask = (defaultStatus = 'Ready to Start') => {
     setEditingTask(null);
+    setTaskMatInput({ type: '', size: '', quantity: '1 pcs' });
     setTaskForm({
       title: '',
-      stage: categories[0] || 'Layout',
+      stage: categories[0] || 'Drywall',
       area: '',
       status: defaultStatus,
       priority: 'Medium',
@@ -955,269 +1011,157 @@ export default function App() {
       materials: [],
       leftoverMaterials: [],
     });
-    setTaskMatInput({ type: '', size: '', quantity: '1 pcs' });
     setShowTaskModal(true);
   };
 
   const openEditTask = (task) => {
     setEditingTask(task);
+    setTaskMatInput({ type: '', size: '', quantity: '1 pcs' });
     setTaskForm({
       title: task.title || '',
-      stage: task.stage || categories[0] || 'Layout',
+      stage: task.stage || categories[0] || 'Drywall',
       area: task.area || '',
       status: task.status || 'Ready to Start',
       priority: task.priority || 'Medium',
       assignee: task.assignee || '',
       dueDate: task.dueDate || '',
       notes: task.notes || '',
-      materials: task.materials || [],
-      leftoverMaterials: task.leftoverMaterials || [],
+      materials: Array.isArray(task.materials) ? [...task.materials] : [],
+      leftoverMaterials: Array.isArray(task.leftoverMaterials) ? [...task.leftoverMaterials] : [],
     });
-    setTaskMatInput({ type: '', size: '', quantity: '1 pcs' });
     setShowTaskModal(true);
   };
 
   const handleAddMatToTaskForm = () => {
-    if (!taskMatInput.type.trim() || !taskMatInput.quantity.trim()) return;
-    const isLeftover = taskForm.status === 'Completed';
-    const field = isLeftover ? 'leftoverMaterials' : 'materials';
-    setTaskForm((prev) => {
-      const list = prev[field] || [];
-      const idx = list.findIndex(
-        (m) =>
-          normalizeKey(m.type) === normalizeKey(taskMatInput.type) &&
-          normalizeKey(m.size) === normalizeKey(taskMatInput.size)
-      );
-      if (idx === -1) {
-        return {
-          ...prev,
-          [field]: [
-            ...list,
-            {
-              id: genId('tm'),
-              type: taskMatInput.type.trim(),
-              size: taskMatInput.size.trim(),
-              quantity: taskMatInput.quantity.trim(),
-            },
-          ],
-        };
-      }
-      const nextList = [...list];
-      const a = parseQtyParts(nextList[idx].quantity);
-      const b = parseQtyParts(taskMatInput.quantity);
-      nextList[idx] = { ...nextList[idx], quantity: formatQty(a.num + b.num, a.unit || b.unit) };
-      return { ...prev, [field]: nextList };
-    });
+    const type = taskMatInput.type.trim();
+    if (!type) return;
+    const isCompleted = taskForm.status === 'Completed';
+    const field = isCompleted ? 'leftoverMaterials' : 'materials';
+    const newItem = {
+      id: genId('tm'),
+      type,
+      size: taskMatInput.size.trim(),
+      quantity: taskMatInput.quantity.trim() || '1 pcs',
+    };
+    setTaskForm((prev) => ({ ...prev, [field]: [...(prev[field] || []), newItem] }));
     setTaskMatInput({ type: '', size: '', quantity: '1 pcs' });
   };
 
   const handleSaveTask = (e) => {
     e.preventDefault();
     if (!taskForm.title.trim()) return;
-    const areaVal = taskForm.area.trim() || 'General Area';
+    const isCompleted = taskForm.status === 'Completed';
+    let mats = [...(taskForm.materials || [])];
+    let leftovers = [...(taskForm.leftoverMaterials || [])];
 
-    const pendingMaterials = [...(taskForm.materials || [])];
-    const pendingLeftovers = [...(taskForm.leftoverMaterials || [])];
-    if (taskMatInput.type.trim() && taskMatInput.quantity.trim()) {
-      const entry = {
+    // Auto-include material typed in the input even if user forgot to click '+'
+    if (taskMatInput.type.trim()) {
+      const autoMat = {
         id: genId('tm'),
         type: taskMatInput.type.trim(),
         size: taskMatInput.size.trim(),
-        quantity: taskMatInput.quantity.trim(),
+        quantity: taskMatInput.quantity.trim() || '1 pcs',
       };
-      if (taskForm.status === 'Completed') {
-        pendingLeftovers.push(entry);
-      } else {
-        pendingMaterials.push(entry);
-      }
+      if (isCompleted) leftovers.push(autoMat);
+      else mats.push(autoMat);
     }
 
-    const finalForm = {
+    const taskId = editingTask ? editingTask.id : genId('t');
+    const savedTask = {
+      ...(editingTask || { id: taskId, createdAt: new Date().toISOString() }),
       ...taskForm,
+      projectId: selectedProjectId,
       title: taskForm.title.trim(),
-      area: areaVal,
-      materials: pendingMaterials,
-      leftoverMaterials: pendingLeftovers,
+      materials: mats,
+      leftoverMaterials: leftovers,
     };
 
     if (editingTask) {
-      const prevMatKeys = new Set(
-        (editingTask.materials || []).map((m) => `${normalizeKey(m.type)}|${normalizeKey(m.size)}|${normalizeKey(m.quantity)}`)
-      );
-      const prevLeftKeys = new Set(
-        (editingTask.leftoverMaterials || []).map((m) => `${normalizeKey(m.type)}|${normalizeKey(m.size)}|${normalizeKey(m.quantity)}`)
-      );
-
-      setTasks((prev) => prev.map((t) => (t.id === editingTask.id ? { ...t, ...finalForm } : t)));
-
-      pendingMaterials.forEach((m) => {
-        const key = `${normalizeKey(m.type)}|${normalizeKey(m.size)}|${normalizeKey(m.quantity)}`;
-        if (!prevMatKeys.has(key)) {
-          addInventoryItem({
-            type: m.type,
-            size: m.size,
-            quantity: m.quantity,
-            location: areaVal,
-            status: 'to_order',
-            taskId: editingTask.id,
-            taskTitle: finalForm.title,
-          });
-        }
-      });
-      pendingLeftovers.forEach((m) => {
-        const key = `${normalizeKey(m.type)}|${normalizeKey(m.size)}|${normalizeKey(m.quantity)}`;
-        if (!prevLeftKeys.has(key)) {
-          addInventoryItem({
-            type: m.type,
-            size: m.size,
-            quantity: m.quantity,
-            location: areaVal,
-            status: 'leftover',
-            taskId: editingTask.id,
-            taskTitle: finalForm.title,
-          });
-        }
-      });
-      showToast('Task updated!');
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? savedTask : t)));
     } else {
-      const createdId = genId('task');
-      const newTask = {
-        id: createdId,
-        projectId: selectedProjectId,
-        ...finalForm,
-        photos: [],
-        createdAt: new Date().toISOString(),
-      };
-      setTasks((prev) => [newTask, ...prev]);
-
-      pendingMaterials.forEach((m) => {
-        addInventoryItem({
-          type: m.type,
-          size: m.size,
-          quantity: m.quantity,
-          location: areaVal,
-          status: 'to_order',
-          taskId: createdId,
-          taskTitle: newTask.title,
-        });
-      });
-
-      pendingLeftovers.forEach((m) => {
-        addInventoryItem({
-          type: m.type,
-          size: m.size,
-          quantity: m.quantity,
-          location: areaVal,
-          status: 'leftover',
-          taskId: createdId,
-          taskTitle: newTask.title,
-        });
-      });
-
-      showToast(
-        pendingMaterials.length > 0
-          ? 'Task created & materials sent to To Order!'
-          : 'Task created!'
-      );
+      setTasks((prev) => [savedTask, ...prev]);
     }
+
+    // Sync task materials into Materials -> To Order (or Leftover if Completed)
+    const targetStatus = isCompleted ? 'leftover' : 'to_order';
+    const syncList = isCompleted ? leftovers : mats;
+    if (syncList.length > 0) {
+      setInventory((prev) => {
+        const next = [...prev];
+        syncList.forEach((m) => {
+          const exists = next.some(
+            (inv) =>
+              inv.taskId === taskId &&
+              inv.status === targetStatus &&
+              normalizeKey(inv.type) === normalizeKey(m.type) &&
+              normalizeKey(inv.size) === normalizeKey(m.size)
+          );
+          if (!exists) {
+            const newInv = {
+              id: genId('inv'),
+              projectId: selectedProjectId,
+              type: m.type,
+              size: m.size || '',
+              quantity: m.quantity || '1 pcs',
+              location: savedTask.area || '',
+              status: targetStatus,
+              taskId,
+              taskTitle: savedTask.title,
+              createdAt: new Date().toISOString(),
+            };
+            next.unshift(newInv);
+            logMaterialAction(
+              targetStatus === 'leftover' ? 'Task Leftover Added' : 'Added to To Order (Task)',
+              newInv
+            );
+          }
+        });
+        return next;
+      });
+    }
+
     setTaskMatInput({ type: '', size: '', quantity: '1 pcs' });
     setShowTaskModal(false);
-    setEditingTask(null);
+    showToast(editingTask ? 'Task updated!' : 'Task created!');
   };
 
-  const handleMoveInventory = (item, targetStatus, extra = {}) => {
-    setInventory((prev) => prev.filter((m) => m.id !== item.id));
-    addInventoryItem({ ...item, status: targetStatus, ...extra }, true);
-    const labelMap = {
-      to_order: 'Moved to To Order',
-      ordered: extra.poNumber ? `Ordered (${extra.poNumber})` : 'Marked Ordered',
-      on_site: 'Received on Jobsite',
-      leftover: 'Moved to Leftover',
+  const handleSaveManualMaterial = (e) => {
+    e.preventDefault();
+    if (!addMatForm.type.trim()) return;
+    const newInv = {
+      id: genId('inv'),
+      projectId: selectedProjectId,
+      type: addMatForm.type.trim(),
+      size: addMatForm.size.trim(),
+      quantity: addMatForm.quantity.trim() || '1 pcs',
+      location: addMatForm.location.trim() || (addMatForm.status === 'shack' ? 'Shack' : ''),
+      status: addMatForm.status || 'to_order',
+      createdAt: new Date().toISOString(),
     };
-    logMaterialAction(labelMap[targetStatus] || 'Moved', { ...item, ...extra });
-    showToast(labelMap[targetStatus] || 'Updated!');
-  };
-
-  const openPoModal = () => {
-    const num = `PO-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 900))}`;
-    setPoForm((prev) => ({
-      ...prev,
-      poNumber: prev.poNumber || num,
-      deliveryAddress: prev.deliveryAddress || currentProject?.address || jobProgress.meta.address || '',
-      requestedBy: prev.requestedBy || jobProgress.meta.preparedBy || 'Vision Drywall',
-    }));
-    setPoSelectedIds(toOrderItems.map((m) => m.id));
-    setShowPoModal(true);
-  };
-
-  const selectedPoItems = useMemo(
-    () => toOrderItems.filter((m) => poSelectedIds.includes(m.id)),
-    [toOrderItems, poSelectedIds]
-  );
-
-  const buildPoText = () => {
-    const lines = [
-      `PURCHASE ORDER: ${poForm.poNumber}`,
-      `Job Site: ${currentProject?.name || jobProgress.meta.project || 'Vision Drywall'}`,
-      poForm.supplier ? `Supplier: ${poForm.supplier}` : null,
-      poForm.contact ? `Contact: ${poForm.contact}` : null,
-      poForm.deliveryAddress ? `Delivery Address: ${poForm.deliveryAddress}` : null,
-      poForm.deliveryDate ? `Needed By: ${poForm.deliveryDate}` : null,
-      poForm.requestedBy ? `Requested By: ${poForm.requestedBy}` : null,
-      '',
-      'MATERIALS:',
-      ...selectedPoItems.map(
-        (m, i) =>
-          `${i + 1}. ${m.type}${m.size ? ` (${m.size})` : ''} — Qty: ${m.quantity}${m.location ? ` | Area: ${m.location}` : ''}`
-      ),
-      poForm.notes ? `\nNotes: ${poForm.notes}` : null,
-    ].filter(Boolean);
-    return lines.join('\n');
-  };
-
-  const handleConfirmPoToOrdered = () => {
-    if (selectedPoItems.length === 0) {
-      showToast('Select at least one material to order.', 'error');
-      return;
-    }
-    selectedPoItems.forEach((item) => {
-      handleMoveInventory(item, 'ordered', {
-        poNumber: poForm.poNumber,
-        supplier: poForm.supplier,
-      });
-    });
-    setShowPoModal(false);
-    setMatTab('ordered');
-    showToast(`${selectedPoItems.length} item(s) moved to Ordered (${poForm.poNumber})!`);
+    setInventory((prev) => [newInv, ...prev]);
+    logMaterialAction(`Added (${newInv.status})`, newInv);
+    setShowAddMatModal(false);
+    showToast(`Material added to ${newInv.status.replace('_', ' ')}!`);
   };
 
   const handleAdjustInventoryQty = (item, delta) => {
     const newQty = adjustQtyString(item.quantity, delta);
     setInventory((prev) => prev.map((m) => (m.id === item.id ? { ...m, quantity: newQty } : m)));
-    if (delta < 0) {
-      const { unit } = parseQtyParts(item.quantity);
-      logMaterialAction('Used on Site', item, `${Math.abs(delta)} ${unit}`.trim());
-    }
+    logMaterialAction(delta > 0 ? 'Qty +' : 'Qty -', { ...item, quantity: newQty }, newQty);
+  };
+
+  const handleMoveInventory = (item, nextStatus, extra = {}) => {
+    setInventory((prev) =>
+      prev.map((m) => (m.id === item.id ? { ...m, status: nextStatus, ...extra } : m))
+    );
+    logMaterialAction(`Moved → ${nextStatus}`, { ...item, ...extra });
+    showToast(`Moved to ${nextStatus.replace('_', ' ')}`);
   };
 
   const handleUpdateInventoryLocation = (item, newLocation) => {
-    setInventory((prev) => prev.map((m) => (m.id === item.id ? { ...m, location: newLocation } : m)));
-  };
-
-  const handleSaveManualMaterial = (e) => {
-    e.preventDefault();
-    if (!addMatForm.type.trim() || !addMatForm.quantity.trim()) return;
-    addInventoryItem({
-      type: addMatForm.type.trim(),
-      size: addMatForm.size.trim(),
-      quantity: addMatForm.quantity.trim(),
-      location: addMatForm.location.trim(),
-      status: addMatForm.status,
-      taskTitle: 'Manual Entry',
-    });
-    setAddMatForm({ type: '', size: '', quantity: '1 pcs', location: '', status: 'to_order' });
-    setShowAddMatModal(false);
-    showToast('Material added!');
+    setInventory((prev) =>
+      prev.map((m) => (m.id === item.id ? { ...m, location: newLocation } : m))
+    );
   };
 
   const openNewEmployee = () => {
@@ -1253,26 +1197,247 @@ export default function App() {
   const handleSaveEmployee = (e) => {
     e.preventDefault();
     if (!empForm.name.trim()) return;
-    const cleaned = {
-      ...empForm,
-      name: empForm.name.trim(),
-      company: empForm.company.trim(),
-      address: empForm.address.trim(),
-      phone: empForm.phone.trim(),
-      payRate: empForm.payRate.trim(),
-      experience: empForm.experience.trim(),
-    };
     if (editingEmp) {
       setEmployees((prev) =>
-        prev.map((emp) => (emp.id === editingEmp.id ? { ...emp, ...cleaned } : emp))
+        prev.map((emp) => (emp.id === editingEmp.id ? { ...emp, ...empForm, name: empForm.name.trim() } : emp))
       );
       showToast('Employee updated!');
     } else {
-      setEmployees((prev) => [{ id: genId('emp'), ...cleaned }, ...prev]);
+      setEmployees((prev) => [{ id: genId('emp'), ...empForm, name: empForm.name.trim() }, ...prev]);
       showToast('Employee added!');
     }
     setShowEmpModal(false);
-    setEditingEmp(null);
+  };
+
+  const openNewTool = (defaultLoc = 'shack') => {
+    setEditingTool(null);
+    setToolForm({
+      name: '',
+      brand: '',
+      serial: '',
+      hasBattery: false,
+      batteryCount: 1,
+      locationType: defaultLoc,
+      assignee: defaultLoc === 'employee' ? employees[0]?.name || '' : '',
+    });
+    setShowToolModal(true);
+  };
+
+  const openEditTool = (tool) => {
+    setEditingTool(tool);
+    setToolForm({
+      name: tool.name || '',
+      brand: tool.brand || '',
+      serial: tool.serial || '',
+      hasBattery: !!tool.hasBattery,
+      batteryCount: tool.batteryCount || 1,
+      locationType: tool.locationType || 'shack',
+      assignee: tool.assignee || '',
+    });
+    setShowToolModal(true);
+  };
+
+  const handleSaveTool = (e) => {
+    e.preventDefault();
+    if (!toolForm.name.trim()) return;
+    const saved = {
+      ...(editingTool || { id: genId('tool'), createdAt: new Date().toISOString() }),
+      ...toolForm,
+      projectId: selectedProjectId,
+      name: toolForm.name.trim(),
+      batteryCount: toolForm.hasBattery ? Number(toolForm.batteryCount) || 1 : 0,
+      assignee: toolForm.locationType === 'employee' ? toolForm.assignee : '',
+    };
+    if (editingTool) {
+      setTools((prev) => prev.map((t) => (t.id === editingTool.id ? saved : t)));
+      showToast('Tool updated!');
+    } else {
+      setTools((prev) => [saved, ...prev]);
+      showToast('Tool added!');
+    }
+    setShowToolModal(false);
+  };
+
+  const handleAssignTool = (toolId, locationType, assignee = '') => {
+    setTools((prev) =>
+      prev.map((t) =>
+        t.id === toolId ? { ...t, locationType, assignee: locationType === 'employee' ? assignee : '' } : t
+      )
+    );
+    showToast(locationType === 'shack' ? 'Returned to Shack' : `Assigned to ${assignee}`);
+  };
+
+  // TIMESHEET HANDLERS
+  const openNewTimesheet = () => {
+    setEditingTs(null);
+    setTsForm({
+      employeeName: employees[0]?.name || '',
+      date: new Date().toISOString().slice(0, 10),
+      period: '',
+      workDescription: '',
+      billingMode: 'sqft',
+      quantity: '',
+      rate: '',
+      status: 'Pending',
+      notes: '',
+    });
+    setShowTsModal(true);
+  };
+
+  const openEditTimesheet = (ts) => {
+    setEditingTs(ts);
+    setTsForm({
+      employeeName: ts.employeeName || '',
+      date: ts.date || new Date().toISOString().slice(0, 10),
+      period: ts.period || '',
+      workDescription: ts.workDescription || '',
+      billingMode: ts.billingMode || 'sqft',
+      quantity: String(ts.quantity ?? ''),
+      rate: String(ts.rate ?? ''),
+      status: ts.status || 'Pending',
+      notes: ts.notes || '',
+    });
+    setShowTsModal(true);
+  };
+
+  const handleSaveTimesheet = (e) => {
+    e.preventDefault();
+    if (!tsForm.employeeName) return;
+    const qty = parseFloat(tsForm.quantity) || 0;
+    const rate = parseFloat(tsForm.rate) || 0;
+    const total = Math.round(qty * rate * 100) / 100;
+    const entry = {
+      ...(editingTs || { id: genId('ts'), createdAt: new Date().toISOString() }),
+      ...tsForm,
+      projectId: selectedProjectId,
+      quantity: qty,
+      rate,
+      total,
+    };
+    if (editingTs) {
+      setTimesheets((prev) => prev.map((x) => (x.id === editingTs.id ? entry : x)));
+      showToast('Timesheet entry updated!');
+    } else {
+      setTimesheets((prev) => [entry, ...prev]);
+      showToast('Timesheet entry saved!');
+    }
+    setShowTsModal(false);
+  };
+
+  const handleToggleTsStatus = (ts) => {
+    const next = ts.status === 'Paid' ? 'Pending' : 'Paid';
+    setTimesheets((prev) => prev.map((x) => (x.id === ts.id ? { ...x, status: next } : x)));
+    showToast(`Marked as ${next}`);
+  };
+
+  const buildReceiptText = (ts) => {
+    const modeLabel = ts.billingMode === 'sqft' ? 'sq ft' : 'hrs';
+    return [
+      'VISION DRYWALL — PAYMENT RECEIPT',
+      `Job Site: ${currentProject?.name || ''}${currentProject?.address ? ` (${currentProject.address})` : ''}`,
+      `Employee: ${ts.employeeName}`,
+      `Date: ${ts.date}${ts.period ? ` | Period: ${ts.period}` : ''}`,
+      `Work: ${ts.workDescription || '—'}`,
+      `Calculation: ${ts.quantity} ${modeLabel} × $${Number(ts.rate).toFixed(2)}`,
+      `TOTAL: $${Number(ts.total).toFixed(2)}`,
+      `Status: ${ts.status}`,
+      ts.notes ? `Notes: ${ts.notes}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
+
+  const handlePrintReceipt = (ts) => {
+    const modeLabel = ts.billingMode === 'sqft' ? 'sq ft' : 'hrs';
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Receipt — ${ts.employeeName}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 32px; font-size: 13px; }
+    .box { max-width: 520px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; padding: 24px; }
+    h1 { margin: 0 0 4px; font-size: 20px; color: #0f172a; }
+    .sub { color: #64748b; font-size: 12px; margin-bottom: 18px; }
+    .row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #f1f5f9; }
+    .total { display: flex; justify-content: space-between; margin-top: 16px; padding: 12px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 18px; font-weight: 800; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>VISION DRYWALL — PAYMENT RECEIPT</h1>
+    <div class="sub">${currentProject?.name || ''}${currentProject?.address ? ` • ${currentProject.address}` : ''}</div>
+    <div class="row"><span>Employee</span><strong>${ts.employeeName}</strong></div>
+    <div class="row"><span>Date / Period</span><strong>${ts.date}${ts.period ? ` (${ts.period})` : ''}</strong></div>
+    <div class="row"><span>Work</span><strong>${ts.workDescription || '—'}</strong></div>
+    <div class="row"><span>Calculation</span><strong>${ts.quantity} ${modeLabel} × $${Number(ts.rate).toFixed(2)}</strong></div>
+    <div class="row"><span>Status</span><strong>${ts.status}</strong></div>
+    ${ts.notes ? `<div class="row"><span>Notes</span><strong>${ts.notes}</strong></div>` : ''}
+    <div class="total"><span>TOTAL</span><span>$${Number(ts.total).toFixed(2)}</span></div>
+  </div>
+</body>
+</html>`;
+    const win = window.open('', '_blank', 'width=720,height=640');
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      win.focus();
+      setTimeout(() => {
+        try {
+          win.print();
+        } catch {
+          // ignore
+        }
+      }, 300);
+    } else {
+      window.print();
+    }
+  };
+
+  // SUPPLIER ORDER (PO) HANDLERS
+  const openPoModal = () => {
+    const poNum = `PO-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 900))}`;
+    setPoSelectedIds(toOrderItems.map((m) => m.id));
+    setPoForm((prev) => ({
+      ...prev,
+      poNumber: poNum,
+      deliveryAddress: prev.deliveryAddress || currentProject?.address || '',
+    }));
+    setShowPoModal(true);
+  };
+
+  const buildPoText = () => {
+    const lines = [
+      `SUPPLIER ORDER: ${poForm.poNumber}`,
+      `Job Site: ${currentProject?.name || ''}`,
+      `Supplier: ${poForm.supplier || '—'} (${poForm.contact || '—'})`,
+      `Needed By: ${poForm.deliveryDate || '—'}`,
+      `Delivery Address: ${poForm.deliveryAddress || '—'}`,
+      '',
+      'ITEMS:',
+      ...selectedPoItems.map(
+        (m, i) => `${i + 1}. ${m.type}${m.size ? ` (${m.size})` : ''} — Qty: ${m.quantity}${m.location ? ` [${m.location}]` : ''}`
+      ),
+      poForm.notes ? `\nNotes: ${poForm.notes}` : '',
+    ];
+    return lines.filter((l) => l !== undefined).join('\n');
+  };
+
+  const handleConfirmPoToOrdered = () => {
+    if (selectedPoItems.length === 0) return;
+    const ids = new Set(selectedPoItems.map((m) => m.id));
+    setInventory((prev) =>
+      prev.map((m) =>
+        ids.has(m.id) ? { ...m, status: 'ordered', poNumber: poForm.poNumber } : m
+      )
+    );
+    selectedPoItems.forEach((m) =>
+      logMaterialAction(`Ordered (${poForm.poNumber})`, { ...m, poNumber: poForm.poNumber })
+    );
+    setShowPoModal(false);
+    setMatTab('ordered');
+    showToast(`${selectedPoItems.length} item(s) moved to Ordered (${poForm.poNumber})!`);
   };
 
   // ============================================================================
@@ -1283,85 +1448,80 @@ export default function App() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">Overview</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            {currentProject?.name || 'Vision Drywall'} {currentProject?.address ? `• ${currentProject.address}` : ''}
+          <p className="text-xs text-slate-500">
+            {currentProject?.name}
+            {currentProject?.address ? ` • ${currentProject.address}` : ''}
           </p>
         </div>
         <button
-          onClick={() => openNewTask()}
-          className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-sm px-4 py-2.5 rounded-xl cursor-pointer"
+          onClick={() => openNewTask('Ready to Start')}
+          className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-xs sm:text-sm px-4 py-2.5 rounded-xl cursor-pointer"
         >
           <Plus size={18} /> New Task
         </button>
       </div>
 
-      {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-slate-900 text-white rounded-2xl p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-slate-300 font-semibold">
-            <span>Overall Progress</span>
-            <span className="text-[#335DFF] bg-white px-2 py-0.5 rounded-full font-extrabold">
-              {stats.pct}%
-            </span>
-          </div>
-          <p className="text-3xl font-extrabold mt-2">{stats.pct}%</p>
-          <div className="w-full h-2 bg-slate-700 rounded-full mt-2 overflow-hidden">
-            <div className="h-full bg-[#335DFF] rounded-full transition-all" style={{ width: `${stats.pct}%` }} />
-          </div>
-        </div>
-
         <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <p className="text-xs font-semibold text-slate-500">Total Tasks</p>
-          <p className="text-3xl font-extrabold text-slate-900 mt-2">{stats.total}</p>
-          <p className="text-[11px] text-slate-400 mt-1">{stats.ready} ready to start</p>
+          <p className="text-[11px] font-bold uppercase text-slate-500">Total Tasks</p>
+          <p className="text-2xl font-extrabold text-slate-900 mt-1">{stats.total}</p>
         </div>
-
+        <div className="bg-white border border-amber-200 rounded-2xl p-4">
+          <p className="text-[11px] font-bold uppercase text-amber-600">Ready to Start</p>
+          <p className="text-2xl font-extrabold text-slate-900 mt-1">{stats.ready}</p>
+        </div>
         <div className="bg-white border border-blue-200 rounded-2xl p-4">
-          <p className="text-xs font-semibold text-blue-700">In Progress</p>
-          <p className="text-3xl font-extrabold text-blue-700 mt-2">{stats.inProg}</p>
-          <p className="text-[11px] text-blue-500 mt-1">Active on site</p>
+          <p className="text-[11px] font-bold uppercase text-blue-600">In Progress</p>
+          <p className="text-2xl font-extrabold text-slate-900 mt-1">{stats.inProg}</p>
         </div>
-
         <div className="bg-white border border-emerald-200 rounded-2xl p-4">
-          <p className="text-xs font-semibold text-emerald-700">Completed</p>
-          <p className="text-3xl font-extrabold text-emerald-700 mt-2">{stats.done}</p>
-          <p className="text-[11px] text-emerald-600 mt-1">{toOrderCount} material(s) to order</p>
+          <p className="text-[11px] font-bold uppercase text-emerald-700">Completed ({stats.pct}%)</p>
+          <p className="text-2xl font-extrabold text-slate-900 mt-1">{stats.done}</p>
         </div>
       </div>
 
-      {/* Stage Cards */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-        <h2 className="text-base font-extrabold text-slate-900">Progress by Category</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {stats.byStage.map((s) => (
-            <button
-              key={s.stage}
-              onClick={() => {
-                setFilterStage(s.stage);
-                setActiveTab('tasks');
-              }}
-              className="text-left p-3.5 rounded-xl border border-slate-200 hover:border-[#335DFF] bg-slate-50/60 transition cursor-pointer"
-            >
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-sm font-extrabold text-slate-900">{s.stage}</span>
-                <span
-                  className="text-[11px] font-extrabold px-2 py-0.5 rounded-full text-white"
-                  style={{ backgroundColor: getStageColor(s.stage) }}
-                >
-                  {s.pct}%
-                </span>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+          <h2 className="text-base font-extrabold text-slate-900">Progress by Stage</h2>
+          <div className="space-y-2.5">
+            {stats.byStage.map((s) => (
+              <div key={s.stage} className="space-y-1">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-slate-700">{s.stage}</span>
+                  <span className="text-slate-500">{s.done}/{s.total} ({s.pct}%)</span>
+                </div>
+                <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{ width: `${s.pct}%`, backgroundColor: getStageColor(s.stage) }}
+                  />
+                </div>
               </div>
-              <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
-                <div
-                  className="h-full rounded-full transition-all"
-                  style={{ width: `${s.pct}%`, backgroundColor: getStageColor(s.stage) }}
-                />
-              </div>
-              <p className="text-[11px] text-slate-500 mt-1.5">
-                {s.done}/{s.total} completed
-              </p>
+            ))}
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-extrabold text-slate-900">Quick Alerts</h2>
+            <button onClick={() => setActiveTab('materials')} className="text-xs font-bold text-[#335DFF] cursor-pointer">
+              Go to Materials →
             </button>
-          ))}
+          </div>
+          <div className="space-y-2 text-xs">
+            <div className="flex items-center justify-between bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5">
+              <span className="font-bold text-amber-800">Materials To Order</span>
+              <span className="font-extrabold text-amber-900">{toOrderCount}</span>
+            </div>
+            <div className="flex items-center justify-between bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-2.5">
+              <span className="font-bold text-indigo-800">Tools in Shack</span>
+              <span className="font-extrabold text-indigo-900">{tools.filter((t) => t.locationType !== 'employee').length}</span>
+            </div>
+            <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2.5">
+              <span className="font-bold text-emerald-800">Pending Timesheet</span>
+              <span className="font-extrabold text-emerald-900">${tsSummary.pendingTotal.toFixed(2)}</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -1370,81 +1530,37 @@ export default function App() {
   // ============================================================================
   // RENDER: TASK BOARD
   // ============================================================================
-  const renderTaskCard = (task) => {
-    const meta = STATUS_META[task.status] || STATUS_META['Ready to Start'];
-    return (
-      <div
-        key={task.id}
-        onClick={() => setDetailTaskId(task.id)}
-        className="bg-white border border-slate-200 rounded-xl p-3.5 hover:border-[#335DFF] transition cursor-pointer space-y-2"
-      >
-        <div className="flex items-start justify-between gap-2">
-          <span
-            className="text-[10px] font-extrabold text-white px-2 py-0.5 rounded-full"
-            style={{ backgroundColor: getStageColor(task.stage) }}
-          >
-            {task.stage}
-          </span>
-          <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-            <button onClick={() => openEditTask(task)} className="p-1 text-slate-400 hover:text-slate-800 cursor-pointer"><Edit3 size={13} /></button>
-            <button onClick={() => setTasks((prev) => prev.filter((x) => x.id !== task.id))} className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={13} /></button>
-          </div>
-        </div>
-        <h4 className="text-sm font-extrabold text-slate-900">{task.title}</h4>
-        <p className="text-[11px] text-slate-500 flex items-center gap-1">
-          <MapPin size={11} /> {task.area}
-        </p>
-        {task.assignee && (
-          <p className="text-[11px] font-semibold text-slate-700">
-            {task.status === 'Completed' ? 'Completed by:' : 'Assigned:'} {task.assignee}
-          </p>
-        )}
-        <div className="flex items-center justify-between pt-2 border-t border-slate-100" onClick={(e) => e.stopPropagation()}>
-          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${meta.bg} ${meta.text} ${meta.border}`}>
-            {meta.short}
-          </span>
-          <div className="flex gap-1">
-            {STATUSES.map((st) => (
-              <button
-                key={st}
-                onClick={() => setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status: st } : t)))}
-                className={`text-[9px] font-bold px-1.5 py-0.5 rounded cursor-pointer ${
-                  task.status === st ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
-                }`}
-              >
-                {STATUS_META[st].short}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  };
-
   const renderTasks = () => (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">Task Board</h1>
-          <p className="text-xs text-slate-500">{currentProject?.name} • Send materials straight to To Order</p>
+          <p className="text-xs text-slate-500">{currentProject?.name} • Manage tasks, crews &amp; material orders</p>
         </div>
-        <button
-          onClick={() => openNewTask()}
-          className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-sm px-4 py-2.5 rounded-xl cursor-pointer"
-        >
-          <Plus size={18} /> New Task
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowCatModal(true)}
+            className="text-xs font-bold px-3 py-2 rounded-xl border border-slate-300 bg-white cursor-pointer"
+          >
+            Categories
+          </button>
+          <button
+            onClick={() => openNewTask('Ready to Start')}
+            className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-xs sm:text-sm px-4 py-2.5 rounded-xl cursor-pointer"
+          >
+            <Plus size={18} /> New Task
+          </button>
+        </div>
       </div>
 
-      {/* Filters & View Toggle */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl p-3">
         <div className="flex flex-wrap items-center gap-2 flex-1">
-          <div className="relative flex-1 min-w-[160px]">
+          <div className="relative flex-1 min-w-[180px]">
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               value={taskSearch}
               onChange={(e) => setTaskSearch(e.target.value)}
-              placeholder="Search task, area or employee..."
+              placeholder="Search task, location or employee..."
               className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none"
             />
           </div>
@@ -1456,27 +1572,17 @@ export default function App() {
             <option value="All">All Categories</option>
             {categories.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
-          <button
-            onClick={() => setShowCatModal(true)}
-            className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 cursor-pointer"
-          >
-            + Categories
-          </button>
         </div>
         <div className="inline-flex bg-slate-100 p-1 rounded-lg">
           <button
             onClick={() => setTaskViewMode('kanban')}
-            className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 cursor-pointer ${
-              taskViewMode === 'kanban' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500'
-            }`}
+            className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 cursor-pointer ${taskViewMode === 'kanban' ? 'bg-white shadow-sm' : 'text-slate-500'}`}
           >
-            <LayoutGrid size={13} /> Cards
+            <LayoutGrid size={13} /> Board
           </button>
           <button
             onClick={() => setTaskViewMode('list')}
-            className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 cursor-pointer ${
-              taskViewMode === 'list' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500'
-            }`}
+            className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 cursor-pointer ${taskViewMode === 'list' ? 'bg-white shadow-sm' : 'text-slate-500'}`}
           >
             <List size={13} /> List
           </button>
@@ -1484,52 +1590,73 @@ export default function App() {
       </div>
 
       {taskViewMode === 'kanban' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {STATUSES.map((status) => {
+            const meta = STATUS_META[status];
             const colTasks = filteredTasks.filter((t) => t.status === status);
             return (
-              <div key={status} className="bg-slate-100 border border-slate-200 rounded-2xl p-3 space-y-3 min-h-[200px]">
+              <div key={status} className="bg-slate-100/70 border border-slate-200 rounded-2xl p-3 space-y-2.5">
                 <div className="flex items-center justify-between px-1">
-                  <span className="text-sm font-extrabold text-slate-900">{status} ({colTasks.length})</span>
-                  <button onClick={() => openNewTask(status)} className="p-1 rounded-lg hover:bg-white cursor-pointer">
-                    <Plus size={16} />
-                  </button>
-                </div>
-                {colTasks.length === 0 ? (
-                  <div className="border-2 border-dashed border-slate-300 rounded-xl p-5 text-center text-xs text-slate-400">
-                    No tasks
+                  <div className="flex items-center gap-2">
+                    <span className={`w-2.5 h-2.5 rounded-full ${meta.dot}`} />
+                    <h3 className="text-xs font-extrabold uppercase text-slate-700">{status}</h3>
                   </div>
-                ) : (
-                  <div className="space-y-2.5">{colTasks.map(renderTaskCard)}</div>
-                )}
+                  <span className="text-[11px] font-bold bg-white px-2 py-0.5 rounded-full border">{colTasks.length}</span>
+                </div>
+                <div className="space-y-2.5">
+                  {colTasks.map((t) => (
+                    <div key={t.id} className="bg-white border border-slate-200 rounded-xl p-3 space-y-2 shadow-sm">
+                      <div className="flex items-start justify-between gap-2">
+                        <span
+                          className="text-[10px] font-bold px-2 py-0.5 rounded-full text-white"
+                          style={{ backgroundColor: getStageColor(t.stage) }}
+                        >
+                          {t.stage}
+                        </span>
+                        <div className="flex gap-1">
+                          <button onClick={() => openEditTask(t)} className="p-1 text-slate-400 hover:text-slate-800 cursor-pointer"><Edit3 size={13} /></button>
+                          <button onClick={() => setTasks((prev) => prev.filter((x) => x.id !== t.id))} className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={13} /></button>
+                        </div>
+                      </div>
+                      <p className="text-sm font-extrabold text-slate-900">{t.title}</p>
+                      <p className="text-[11px] text-slate-500 flex items-center gap-1">
+                        <MapPin size={11} /> {t.area}
+                      </p>
+                      {t.assignee && <p className="text-[11px] font-semibold text-slate-700">Assigned: {t.assignee}</p>}
+                    </div>
+                  ))}
+                  {colTasks.length === 0 && (
+                    <p className="text-xs text-slate-400 text-center py-6">No tasks</p>
+                  )}
+                </div>
               </div>
             );
           })}
         </div>
       ) : (
-        <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto shrink-0">
+        <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
               <tr>
                 <th className="px-4 py-3">Task</th>
-                <th className="px-4 py-3">Category</th>
+                <th className="px-4 py-3">Stage</th>
                 <th className="px-4 py-3">Location</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Employee</th>
+                <th className="px-4 py-3">Assignee</th>
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredTasks.map((task) => (
-                <tr key={task.id} onClick={() => setDetailTaskId(task.id)} className="hover:bg-slate-50 cursor-pointer">
-                  <td className="px-4 py-3 font-bold text-slate-900">{task.title}</td>
-                  <td className="px-4 py-3">{task.stage}</td>
-                  <td className="px-4 py-3 text-slate-600">{task.area}</td>
-                  <td className="px-4 py-3 font-semibold">{task.status}</td>
-                  <td className="px-4 py-3 text-slate-600">{task.assignee || '—'}</td>
-                  <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                    <button onClick={() => openEditTask(task)} className="p-1 text-slate-400 hover:text-slate-800 cursor-pointer"><Edit3 size={13} /></button>
-                    <button onClick={() => setTasks((prev) => prev.filter((x) => x.id !== task.id))} className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={13} /></button>
+              {filteredTasks.map((t) => (
+                <tr key={t.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-3 font-bold text-slate-900">{t.title}</td>
+                  <td className="px-4 py-3">{t.stage}</td>
+                  <td className="px-4 py-3 text-slate-600">{t.area}</td>
+                  <td className="px-4 py-3 font-semibold">{t.status}</td>
+                  <td className="px-4 py-3">{t.assignee || '—'}</td>
+                  <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <button onClick={() => openEditTask(t)} className="p-1 text-slate-400 hover:text-slate-800 cursor-pointer"><Edit3 size={13} /></button>
+                    <button onClick={() => setTasks((prev) => prev.filter((x) => x.id !== t.id))} className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={13} /></button>
                   </td>
                 </tr>
               ))}
@@ -1541,201 +1668,228 @@ export default function App() {
   );
 
   // ============================================================================
-  // RENDER: MATERIALS (TO ORDER | ORDERED | ON JOBSITE | LEFTOVER)
+  // RENDER: MATERIALS (WITH PERMANENT SHACK CARD)
   // ============================================================================
-  const materialTabs = [
-    { id: 'to_order', label: 'To Order', count: inventory.filter((m) => m.status === 'to_order').length, activeCls: 'bg-amber-500 text-slate-950' },
-    { id: 'ordered', label: 'Ordered', count: inventory.filter((m) => m.status === 'ordered').length, activeCls: 'bg-[#335DFF] text-white' },
-    { id: 'on_site', label: 'On Jobsite', count: inventory.filter((m) => m.status === 'on_site').length, activeCls: 'bg-emerald-600 text-white' },
-    { id: 'leftover', label: 'Leftover', count: inventory.filter((m) => m.status === 'leftover').length, activeCls: 'bg-slate-800 text-white' },
-  ];
+  const renderMaterials = () => {
+    const counts = {
+      to_order: inventory.filter((m) => m.status === 'to_order').length,
+      ordered: inventory.filter((m) => m.status === 'ordered').length,
+      on_site: inventory.filter((m) => m.status === 'on_site').length,
+      leftover: inventory.filter((m) => m.status === 'leftover').length,
+    };
+    const shackItems = inventory.filter((m) => m.status === 'shack');
+    const tabs = [
+      { id: 'to_order', label: 'To Order', activeCls: 'bg-amber-500 text-white' },
+      { id: 'ordered', label: 'Ordered', activeCls: 'bg-blue-600 text-white' },
+      { id: 'on_site', label: 'On Jobsite', activeCls: 'bg-emerald-600 text-white' },
+      { id: 'leftover', label: 'Leftover', activeCls: 'bg-slate-800 text-white' },
+    ];
 
-  const renderMaterials = () => (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Materials</h1>
-          <p className="text-xs text-slate-500">{currentProject?.name} • To Order → Ordered (PO) → On Jobsite → Leftover</p>
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-extrabold text-slate-900">Materials</h1>
+            <p className="text-xs text-slate-500">{currentProject?.name} • To Order → Ordered → On Jobsite → Leftover &amp; Shack</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={openPoModal}
+              className="inline-flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm px-3.5 py-2.5 rounded-xl cursor-pointer"
+            >
+              <Printer size={16} /> Create Supplier Order (PO)
+            </button>
+            <button
+              onClick={() => {
+                setAddMatForm({ type: '', size: '', quantity: '1 pcs', location: '', status: matTab });
+                setShowAddMatModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-xs sm:text-sm px-4 py-2.5 rounded-xl cursor-pointer"
+            >
+              <Plus size={18} /> Add Material
+            </button>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={openPoModal}
-            className="inline-flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm px-3.5 py-2.5 rounded-xl cursor-pointer"
-          >
-            <Printer size={16} /> Create Supplier Order (PO)
-          </button>
-          <button
-            onClick={() => {
-              setAddMatForm({
-                type: '',
-                size: '',
-                quantity: '1 pcs',
-                location: '',
-                status: matTab,
-              });
-              setShowAddMatModal(true);
-            }}
-            className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-xs sm:text-sm px-4 py-2.5 rounded-xl cursor-pointer"
-          >
-            <Plus size={18} /> Add Material
-          </button>
-        </div>
-      </div>
 
-      {/* 4 Split Tabs */}
-      <div className="flex flex-wrap items-center gap-2">
-        {materialTabs.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setMatTab(t.id)}
-            className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer ${
-              matTab === t.id ? t.activeCls : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {t.label} ({t.count})
-          </button>
-        ))}
-      </div>
+        <div className="flex flex-wrap gap-2">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setMatTab(t.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border cursor-pointer transition ${
+                matTab === t.id ? `${t.activeCls} border-transparent shadow-sm` : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {t.label} ({counts[t.id]})
+            </button>
+          ))}
+        </div>
 
-      {/* Search + Cards/List toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl p-3">
-        <div className="relative flex-1 min-w-[180px]">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            value={matSearch}
-            onChange={(e) => setMatSearch(e.target.value)}
-            placeholder="Search material, size, location or PO..."
-            className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none"
-          />
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl p-3">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              value={matSearch}
+              onChange={(e) => setMatSearch(e.target.value)}
+              placeholder="Search material, size, location or PO..."
+              className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none"
+            />
+          </div>
+          <div className="inline-flex bg-slate-100 p-1 rounded-lg">
+            <button onClick={() => setMatViewMode('cards')} className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 cursor-pointer ${matViewMode === 'cards' ? 'bg-white shadow-sm' : 'text-slate-500'}`}><LayoutGrid size={13} /> Cards</button>
+            <button onClick={() => setMatViewMode('list')} className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 cursor-pointer ${matViewMode === 'list' ? 'bg-white shadow-sm' : 'text-slate-500'}`}><List size={13} /> List</button>
+          </div>
         </div>
-        <div className="inline-flex bg-slate-100 p-1 rounded-lg">
-          <button
-            onClick={() => setMatViewMode('cards')}
-            className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 cursor-pointer ${
-              matViewMode === 'cards' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500'
-            }`}
-          >
-            <LayoutGrid size={13} /> Cards
-          </button>
-          <button
-            onClick={() => setMatViewMode('list')}
-            className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 cursor-pointer ${
-              matViewMode === 'list' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500'
-            }`}
-          >
-            <List size={13} /> List
-          </button>
-        </div>
-      </div>
 
-      {groupedInventory.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
-          No materials in this section yet.
-        </div>
-      ) : matViewMode === 'cards' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {groupedInventory.map((grp) => (
-            <div key={grp.key} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
-              <h3 className="text-sm font-extrabold text-slate-900">{grp.type}</h3>
-              <div className="space-y-2">
-                {grp.items.map((item) => (
-                  <div key={item.id} className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="text-xs font-bold text-slate-800">
-                          Size: {item.size || 'Standard'}
-                        </span>
-                        {item.poNumber && (
-                          <span className="ml-2 text-[10px] font-bold bg-blue-100 text-[#335DFF] px-1.5 py-0.5 rounded">
-                            {item.poNumber}
-                          </span>
-                        )}
-                        <div className="flex items-center gap-1 mt-1">
-                          <MapPin size={11} className="text-slate-400 shrink-0" />
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-start">
+          {/* Active Materials List */}
+          <div className="xl:col-span-2 space-y-3">
+            {groupedInventory.length === 0 ? (
+              <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
+                No materials in this tab yet.
+              </div>
+            ) : matViewMode === 'cards' ? (
+              groupedInventory.map((grp) => (
+                <div key={grp.key} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+                  <h3 className="text-sm font-extrabold text-slate-900">{grp.type}</h3>
+                  <div className="space-y-2">
+                    {grp.items.map((item) => (
+                      <div key={item.id} className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              {item.size && <span className="font-bold text-slate-700">Size: {item.size}</span>}
+                              {item.poNumber && (
+                                <span className="text-[10px] font-bold bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">
+                                  {item.poNumber}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1 text-xs text-slate-600">
+                              <MapPin size={12} className="text-slate-400 shrink-0" />
+                              <input
+                                value={item.location || ''}
+                                onChange={(e) => handleUpdateInventoryLocation(item, e.target.value)}
+                                placeholder="Set location..."
+                                className="flex-1 bg-white border border-slate-200 rounded-md px-2 py-0.5 text-xs focus:outline-none"
+                              />
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button onClick={() => handleAdjustInventoryQty(item, -1)} className="w-7 h-7 bg-white border rounded-lg flex items-center justify-center cursor-pointer"><Minus size={12} /></button>
+                            <span className="text-xs font-extrabold min-w-[64px] text-center">{item.quantity}</span>
+                            <button onClick={() => handleAdjustInventoryQty(item, 1)} className="w-7 h-7 bg-white border rounded-lg flex items-center justify-center cursor-pointer"><Plus size={12} /></button>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <div className="flex flex-wrap gap-1.5">
+                            {matTab === 'ordered' && (
+                              <button onClick={() => handleMoveInventory(item, 'to_order')} className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 cursor-pointer">← To Order</button>
+                            )}
+                            {matTab === 'on_site' && (
+                              <button onClick={() => handleMoveInventory(item, 'ordered')} className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 cursor-pointer">← Ordered</button>
+                            )}
+                            {matTab === 'leftover' && (
+                              <button onClick={() => handleMoveInventory(item, 'on_site')} className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 cursor-pointer">← On Jobsite</button>
+                            )}
+                            {matTab === 'to_order' && (
+                              <button onClick={() => handleMoveInventory(item, 'ordered')} className="text-[11px] font-bold px-3 py-1 rounded-lg bg-[#335DFF] text-white cursor-pointer">✓ Mark Ordered</button>
+                            )}
+                            {matTab === 'ordered' && (
+                              <button onClick={() => handleMoveInventory(item, 'on_site')} className="text-[11px] font-bold px-3 py-1 rounded-lg bg-emerald-600 text-white cursor-pointer">→ On Jobsite</button>
+                            )}
+                            {matTab === 'on_site' && (
+                              <button onClick={() => handleMoveInventory(item, 'leftover')} className="text-[11px] font-bold px-3 py-1 rounded-lg bg-slate-800 text-white cursor-pointer">→ Leftover</button>
+                            )}
+                            {(matTab === 'on_site' || matTab === 'leftover') && (
+                              <button onClick={() => handleMoveInventory(item, 'shack', { location: 'Shack' })} className="text-[11px] font-bold px-3 py-1 rounded-lg bg-indigo-600 text-white cursor-pointer">→ Shack</button>
+                            )}
+                          </div>
+                          <button onClick={() => setInventory((prev) => prev.filter((x) => x.id !== item.id))} className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={14} /></button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))
+            ) : (
+              <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b text-slate-500 uppercase">
+                    <tr>
+                      <th className="px-3 py-2.5">Material</th>
+                      <th className="px-3 py-2.5">Size</th>
+                      <th className="px-3 py-2.5">Location</th>
+                      <th className="px-3 py-2.5">Qty</th>
+                      <th className="px-3 py-2.5 text-right">Move</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {groupedInventory.flatMap((g) => g.items).map((item) => (
+                      <tr key={item.id}>
+                        <td className="px-3 py-2.5 font-bold">{item.type}</td>
+                        <td className="px-3 py-2.5">{item.size || '—'}</td>
+                        <td className="px-3 py-2.5">
                           <input
                             value={item.location || ''}
                             onChange={(e) => handleUpdateInventoryLocation(item, e.target.value)}
-                            onBlur={() => {
-                              if (item.location) {
-                                logMaterialAction('Location Updated', item, item.quantity);
-                              }
-                            }}
-                            placeholder="Set location..."
-                            className="text-[11px] text-slate-700 bg-white/80 hover:bg-white focus:bg-white border border-transparent hover:border-slate-300 focus:border-[#335DFF] rounded px-1.5 py-0.5 w-44 sm:w-52 focus:outline-none transition"
+                            className="w-36 bg-slate-50 border border-slate-200 rounded px-2 py-0.5 text-xs"
                           />
-                        </div>
+                        </td>
+                        <td className="px-3 py-2.5 font-bold whitespace-nowrap">{item.quantity}</td>
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap space-x-1">
+                          {(matTab === 'on_site' || matTab === 'leftover') && (
+                            <button onClick={() => handleMoveInventory(item, 'shack', { location: 'Shack' })} className="text-[10px] font-bold px-2 py-1 rounded bg-indigo-600 text-white cursor-pointer">→ Shack</button>
+                          )}
+                          <button onClick={() => setInventory((prev) => prev.filter((x) => x.id !== item.id))} className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={13} /></button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Permanent Shack Card */}
+          <div className="bg-white border-2 border-indigo-200 rounded-2xl p-4 space-y-3 xl:sticky xl:top-6">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <div>
+                <h2 className="text-base font-extrabold text-indigo-900">Shack Storage</h2>
+                <p className="text-[11px] text-slate-500">{shackItems.length} item(s) stored in Shack</p>
+              </div>
+              <button
+                onClick={() => {
+                  setAddMatForm({ type: '', size: '', quantity: '1 pcs', location: 'Shack', status: 'shack' });
+                  setShowAddMatModal(true);
+                }}
+                className="inline-flex items-center gap-1 bg-indigo-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer"
+              >
+                <Plus size={13} /> Add
+              </button>
+            </div>
+            {shackItems.length === 0 ? (
+              <p className="text-xs text-slate-500 text-center py-6">
+                Shack is empty. Add materials here or send items from <b>On Jobsite</b> / <b>Leftover</b>.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-[60vh] overflow-y-auto">
+                {shackItems.map((item) => (
+                  <div key={item.id} className="bg-indigo-50/50 border border-indigo-100 rounded-xl p-3 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold text-slate-900">{item.type}</p>
+                        {item.size && <p className="text-[10px] text-slate-600">Size: {item.size}</p>}
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          onClick={() => handleAdjustInventoryQty(item, -1)}
-                          className="w-7 h-7 rounded-lg bg-white border border-slate-300 flex items-center justify-center hover:bg-red-50 cursor-pointer"
-                          title="Decrease used quantity"
-                        >
-                          <Minus size={13} />
-                        </button>
-                        <span className="text-xs font-extrabold min-w-[64px] text-center">{item.quantity}</span>
-                        <button
-                          onClick={() => handleAdjustInventoryQty(item, 1)}
-                          className="w-7 h-7 rounded-lg bg-white border border-slate-300 flex items-center justify-center hover:bg-emerald-50 cursor-pointer"
-                          title="Add quantity"
-                        >
-                          <Plus size={13} />
-                        </button>
-                      </div>
+                      <span className="text-xs font-extrabold text-indigo-800 whitespace-nowrap">{item.quantity}</span>
                     </div>
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {item.status === 'to_order' && (
-                          <button
-                            onClick={() => handleMoveInventory(item, 'ordered')}
-                            className="inline-flex items-center gap-1 text-[11px] font-bold bg-[#335DFF] text-white px-2.5 py-1 rounded-lg cursor-pointer"
-                          >
-                            <Check size={12} /> OK — Mark Ordered
-                          </button>
-                        )}
-                        {item.status === 'ordered' && (
-                          <>
-                            <button
-                              onClick={() => handleMoveInventory(item, 'to_order')}
-                              className="inline-flex items-center gap-1 text-[11px] font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 px-2 py-1 rounded-lg cursor-pointer"
-                              title="Return to To Order"
-                            >
-                              ← To Order
-                            </button>
-                            <button
-                              onClick={() => handleMoveInventory(item, 'on_site')}
-                              className="inline-flex items-center gap-1 text-[11px] font-bold bg-emerald-600 text-white px-2.5 py-1 rounded-lg cursor-pointer"
-                            >
-                              <Check size={12} /> OK — Arrived on Site
-                            </button>
-                          </>
-                        )}
-                        {item.status === 'on_site' && (
-                          <>
-                            <button
-                              onClick={() => handleMoveInventory(item, 'ordered')}
-                              className="inline-flex items-center gap-1 text-[11px] font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 px-2 py-1 rounded-lg cursor-pointer"
-                              title="Return to Ordered"
-                            >
-                              ← Ordered
-                            </button>
-                            <button
-                              onClick={() => handleMoveInventory(item, 'leftover')}
-                              className="inline-flex items-center gap-1 text-[11px] font-bold bg-slate-800 text-white px-2.5 py-1 rounded-lg cursor-pointer"
-                            >
-                              Move to Leftover
-                            </button>
-                          </>
-                        )}
-                        {item.status === 'leftover' && (
-                          <button
-                            onClick={() => handleMoveInventory(item, 'on_site')}
-                            className="inline-flex items-center gap-1 text-[11px] font-bold bg-emerald-600 text-white px-2.5 py-1 rounded-lg cursor-pointer"
-                          >
-                            ← On Jobsite
-                          </button>
-                        )}
-                      </div>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <button
+                        onClick={() => handleMoveInventory(item, 'on_site')}
+                        className="text-[10px] font-bold px-2 py-1 rounded bg-white border border-slate-300 text-slate-700 cursor-pointer"
+                      >
+                        ← On Jobsite
+                      </button>
                       <button
                         onClick={() => setInventory((prev) => prev.filter((x) => x.id !== item.id))}
                         className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
@@ -1746,89 +1900,315 @@ export default function App() {
                   </div>
                 ))}
               </div>
-            </div>
-          ))}
+            )}
+          </div>
         </div>
-      ) : (
-        <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto shrink-0">
+      </div>
+    );
+  };
+
+  // ============================================================================
+  // RENDER: TOOLS CONTROL (SHACK & WITH EMPLOYEES)
+  // ============================================================================
+  const renderTools = () => {
+    const q = toolSearch.trim().toLowerCase();
+    const filtered = tools.filter(
+      (t) => !q || `${t.name || ''} ${t.brand || ''} ${t.serial || ''} ${t.assignee || ''}`.toLowerCase().includes(q)
+    );
+    const shackTools = filtered.filter((t) => t.locationType !== 'employee');
+    const empTools = filtered.filter((t) => t.locationType === 'employee');
+
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-extrabold text-slate-900">Tools Control</h1>
+            <p className="text-xs text-slate-500">{currentProject?.name} • Track tools in Shack &amp; assigned to employees</p>
+          </div>
+          <button
+            onClick={() => openNewTool('shack')}
+            className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-xs sm:text-sm px-4 py-2.5 rounded-xl cursor-pointer"
+          >
+            <Plus size={18} /> Add Tool
+          </button>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-3">
+          <div className="relative">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              value={toolSearch}
+              onChange={(e) => setToolSearch(e.target.value)}
+              placeholder="Search tool name, brand, serial or employee..."
+              className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Card 1: Shack */}
+          <div className="bg-white border border-indigo-200 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h2 className="text-base font-extrabold text-indigo-900">Tools in Shack ({shackTools.length})</h2>
+              <button onClick={() => openNewTool('shack')} className="text-xs font-bold text-indigo-600 cursor-pointer">+ Add to Shack</button>
+            </div>
+            {shackTools.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">No tools currently in Shack.</p>
+            ) : (
+              <div className="space-y-2">
+                {shackTools.map((tool) => (
+                  <div key={tool.id} className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-extrabold text-slate-900">{tool.name}</p>
+                        <p className="text-[11px] text-slate-600">{tool.brand || 'No brand'} {tool.serial ? `• S/N: ${tool.serial}` : ''}</p>
+                        {tool.hasBattery && (
+                          <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full">
+                            <BatteryCharging size={11} /> {tool.batteryCount} battery(ies)
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex gap-1">
+                        <button onClick={() => openEditTool(tool)} className="p-1 text-slate-400 hover:text-slate-800 cursor-pointer"><Edit3 size={13} /></button>
+                        <button onClick={() => setTools((prev) => prev.filter((x) => x.id !== tool.id))} className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={13} /></button>
+                      </div>
+                    </div>
+                    <select
+                      defaultValue=""
+                      onChange={(e) => {
+                        if (e.target.value) handleAssignTool(tool.id, 'employee', e.target.value);
+                      }}
+                      className="w-full text-[11px] font-bold bg-white border border-slate-300 rounded-lg px-2 py-1"
+                    >
+                      <option value="">Assign to employee...</option>
+                      {employees.map((emp) => (
+                        <option key={emp.id} value={emp.name}>{emp.name} ({emp.role})</option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Card 2: With Employees */}
+          <div className="bg-white border border-emerald-200 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h2 className="text-base font-extrabold text-emerald-900">With Employees ({empTools.length})</h2>
+              <button onClick={() => openNewTool('employee')} className="text-xs font-bold text-emerald-700 cursor-pointer">+ Assign Tool</button>
+            </div>
+            {empTools.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">No tools currently assigned to employees.</p>
+            ) : (
+              <div className="space-y-2">
+                {empTools.map((tool) => (
+                  <div key={tool.id} className="bg-emerald-50/40 border border-emerald-100 rounded-xl p-3 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-extrabold text-slate-900">{tool.name}</p>
+                        <p className="text-[11px] font-bold text-emerald-800">With: {tool.assignee}</p>
+                        <p className="text-[11px] text-slate-600">{tool.brand || 'No brand'} {tool.serial ? `• S/N: ${tool.serial}` : ''}</p>
+                        {tool.hasBattery && (
+                          <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full">
+                            <BatteryCharging size={11} /> {tool.batteryCount} battery(ies)
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex gap-1">
+                        <button onClick={() => openEditTool(tool)} className="p-1 text-slate-400 hover:text-slate-800 cursor-pointer"><Edit3 size={13} /></button>
+                        <button onClick={() => setTools((prev) => prev.filter((x) => x.id !== tool.id))} className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={13} /></button>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => handleAssignTool(tool.id, 'shack')}
+                      className="text-[11px] font-bold px-3 py-1 rounded-lg bg-indigo-600 text-white cursor-pointer"
+                    >
+                      → Return to Shack
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // ============================================================================
+  // RENDER: TIMESHEET & PAYMENT RECEIPTS
+  // ============================================================================
+  const filteredTimesheets = useMemo(() => {
+    const q = tsSearch.trim().toLowerCase();
+    return timesheets.filter((ts) => {
+      if (tsStatusFilter !== 'All' && ts.status !== tsStatusFilter) return false;
+      if (
+        q &&
+        !`${ts.employeeName || ''} ${ts.workDescription || ''} ${ts.period || ''} ${ts.date || ''}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [timesheets, tsSearch, tsStatusFilter]);
+
+  const tsSummary = useMemo(() => {
+    const pendingTotal = timesheets
+      .filter((t) => t.status !== 'Paid')
+      .reduce((s, t) => s + (Number(t.total) || 0), 0);
+    const paidTotal = timesheets
+      .filter((t) => t.status === 'Paid')
+      .reduce((s, t) => s + (Number(t.total) || 0), 0);
+    const totalSqFt = timesheets
+      .filter((t) => t.billingMode === 'sqft')
+      .reduce((s, t) => s + (Number(t.quantity) || 0), 0);
+    return { pendingTotal, paidTotal, totalSqFt };
+  }, [timesheets]);
+
+  const renderTimesheet = () => (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold text-slate-900">Timesheet</h1>
+          <p className="text-xs text-slate-500">
+            {currentProject?.name} • Track sq ft or hourly work &amp; generate employee payment receipts
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() =>
+              exportCSV(
+                `timesheet-${(currentProject?.name || 'site').replace(/\s+/g, '-')}.csv`,
+                ['Job Site', 'Employee', 'Date', 'Period', 'Work', 'Mode', 'Qty', 'Rate', 'Total', 'Status'],
+                timesheets.map((t) => [
+                  currentProject?.name || '',
+                  t.employeeName,
+                  t.date,
+                  t.period || '',
+                  t.workDescription,
+                  t.billingMode === 'sqft' ? 'Sq Ft' : 'Hourly',
+                  t.quantity,
+                  t.rate,
+                  t.total,
+                  t.status,
+                ])
+              )
+            }
+            className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-800 font-bold text-xs sm:text-sm px-3.5 py-2.5 rounded-xl cursor-pointer"
+          >
+            <Download size={15} /> CSV
+          </button>
+          <button
+            onClick={openNewTimesheet}
+            className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-xs sm:text-sm px-4 py-2.5 rounded-xl cursor-pointer"
+          >
+            <Plus size={18} /> New Entry
+          </button>
+        </div>
+      </div>
+
+      {/* Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="bg-white border border-amber-200 rounded-2xl p-4">
+          <p className="text-[11px] font-bold uppercase text-amber-600">Total Pending</p>
+          <p className="text-2xl font-extrabold text-slate-900 mt-1">${tsSummary.pendingTotal.toFixed(2)}</p>
+        </div>
+        <div className="bg-white border border-emerald-200 rounded-2xl p-4">
+          <p className="text-[11px] font-bold uppercase text-emerald-700">Total Paid</p>
+          <p className="text-2xl font-extrabold text-slate-900 mt-1">${tsSummary.paidTotal.toFixed(2)}</p>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+          <p className="text-[11px] font-bold uppercase text-slate-500">Total Sq Ft Logged</p>
+          <p className="text-2xl font-extrabold text-slate-900 mt-1">{tsSummary.totalSqFt.toLocaleString()} sq ft</p>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-2 bg-white border border-slate-200 rounded-xl p-3">
+        <div className="relative flex-1 min-w-[180px]">
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            value={tsSearch}
+            onChange={(e) => setTsSearch(e.target.value)}
+            placeholder="Search employee, work or period..."
+            className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none"
+          />
+        </div>
+        <select
+          value={tsStatusFilter}
+          onChange={(e) => setTsStatusFilter(e.target.value)}
+          className="text-xs px-2.5 py-1.5 border border-slate-200 rounded-lg bg-slate-50"
+        >
+          <option value="All">All Status</option>
+          <option value="Pending">Pending</option>
+          <option value="Paid">Paid</option>
+        </select>
+      </div>
+
+      {/* Table */}
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
+        {filteredTimesheets.length === 0 ? (
+          <div className="p-8 text-center text-sm text-slate-500">
+            No timesheet entries yet. Click <b>+ New Entry</b> to calculate sq ft or hours and generate a receipt.
+          </div>
+        ) : (
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
               <tr>
-                <th className="px-4 py-3">Material</th>
-                <th className="px-4 py-3">Size</th>
-                <th className="px-4 py-3">Location</th>
-                <th className="px-4 py-3">PO #</th>
-                <th className="px-4 py-3">Qty</th>
-                <th className="px-4 py-3 text-right">Action</th>
+                <th className="px-4 py-3">Employee</th>
+                <th className="px-4 py-3">Date / Period</th>
+                <th className="px-4 py-3">Work</th>
+                <th className="px-4 py-3">Qty × Rate</th>
+                <th className="px-4 py-3">Total</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {groupedInventory.flatMap((g) => g.items).map((item) => (
-                <tr key={item.id} className="hover:bg-slate-50">
-                  <td className="px-4 py-3 font-bold text-slate-900">{item.type}</td>
-                  <td className="px-4 py-3 text-slate-600">{item.size || 'Standard'}</td>
-                  <td className="px-4 py-3 text-slate-600">
-                    <input
-                      value={item.location || ''}
-                      onChange={(e) => handleUpdateInventoryLocation(item, e.target.value)}
-                      onBlur={() => {
-                        if (item.location) {
-                          logMaterialAction('Location Updated', item, item.quantity);
-                        }
-                      }}
-                      placeholder="Set location..."
-                      className="w-36 sm:w-44 text-xs text-slate-700 bg-transparent hover:bg-white focus:bg-white border border-transparent hover:border-slate-300 focus:border-[#335DFF] rounded px-1.5 py-1 focus:outline-none transition"
-                    />
+              {filteredTimesheets.map((ts) => (
+                <tr key={ts.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-3 font-extrabold text-slate-900 whitespace-nowrap">{ts.employeeName}</td>
+                  <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
+                    {ts.date}
+                    {ts.period ? <div className="text-[10px] text-slate-400">{ts.period}</div> : null}
                   </td>
-                  <td className="px-4 py-3 text-slate-600">{item.poNumber || '—'}</td>
-                  <td className="px-4 py-3">
-                    <div className="inline-flex items-center gap-1.5">
-                      <button onClick={() => handleAdjustInventoryQty(item, -1)} className="w-6 h-6 border rounded flex items-center justify-center bg-white cursor-pointer"><Minus size={11} /></button>
-                      <span className="font-bold min-w-[54px] text-center">{item.quantity}</span>
-                      <button onClick={() => handleAdjustInventoryQty(item, 1)} className="w-6 h-6 border rounded flex items-center justify-center bg-white cursor-pointer"><Plus size={11} /></button>
-                    </div>
+                  <td className="px-4 py-3 text-slate-700">{ts.workDescription}</td>
+                  <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
+                    {ts.quantity} {ts.billingMode === 'sqft' ? 'sq ft' : 'hrs'} × ${Number(ts.rate).toFixed(2)}
                   </td>
-                  <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
-                    {item.status === 'to_order' && (
-                      <button onClick={() => handleMoveInventory(item, 'ordered')} className="text-[11px] font-bold bg-[#335DFF] text-white px-2.5 py-1 rounded-lg cursor-pointer">
-                        Mark Ordered
-                      </button>
-                    )}
-                    {item.status === 'ordered' && (
-                      <>
-                        <button onClick={() => handleMoveInventory(item, 'to_order')} className="text-[11px] font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 px-2 py-1 rounded-lg cursor-pointer">
-                          ← To Order
-                        </button>
-                        <button onClick={() => handleMoveInventory(item, 'on_site')} className="text-[11px] font-bold bg-emerald-600 text-white px-2.5 py-1 rounded-lg cursor-pointer">
-                          Arrived on Site
-                        </button>
-                      </>
-                    )}
-                    {item.status === 'on_site' && (
-                      <>
-                        <button onClick={() => handleMoveInventory(item, 'ordered')} className="text-[11px] font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 px-2 py-1 rounded-lg cursor-pointer">
-                          ← Ordered
-                        </button>
-                        <button onClick={() => handleMoveInventory(item, 'leftover')} className="text-[11px] font-bold bg-slate-800 text-white px-2.5 py-1 rounded-lg cursor-pointer">
-                          To Leftover
-                        </button>
-                      </>
-                    )}
-                    {item.status === 'leftover' && (
-                      <button onClick={() => handleMoveInventory(item, 'on_site')} className="text-[11px] font-bold bg-emerald-600 text-white px-2.5 py-1 rounded-lg cursor-pointer">
-                        ← On Jobsite
-                      </button>
-                    )}
-                    <button onClick={() => setInventory((prev) => prev.filter((x) => x.id !== item.id))} className="text-slate-400 hover:text-red-600 cursor-pointer">
-                      <Trash2 size={13} />
+                  <td className="px-4 py-3 font-extrabold text-slate-900 whitespace-nowrap">
+                    ${Number(ts.total).toFixed(2)}
+                  </td>
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    <button
+                      onClick={() => handleToggleTsStatus(ts)}
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border cursor-pointer ${
+                        ts.status === 'Paid'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-amber-50 text-amber-700 border-amber-200'
+                      }`}
+                    >
+                      {ts.status}
                     </button>
+                  </td>
+                  <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
+                    <button
+                      onClick={() => setReceiptTs(ts)}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold bg-slate-900 text-white px-2.5 py-1 rounded-lg cursor-pointer"
+                    >
+                      <Receipt size={12} /> Receipt
+                    </button>
+                    <button onClick={() => openEditTimesheet(ts)} className="p-1 text-slate-400 hover:text-slate-800 cursor-pointer"><Edit3 size={13} /></button>
+                    <button onClick={() => setTimesheets((prev) => prev.filter((x) => x.id !== ts.id))} className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={13} /></button>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 
@@ -2076,16 +2456,18 @@ export default function App() {
             <Printer size={14} /> Print / PDF
           </button>
           <button
-            onClick={() => {
-              const headers = ['Floor / Area', ...JOB_PROGRESS_STAGES.map((s) => s.label), '%', 'Photo'];
-              const rows = jobProgress.floors.map((fl) => [
-                fl.name,
-                ...JOB_PROGRESS_STAGES.map((s) => `${fl.cells[s.key]?.status || 'NS'} ${fl.cells[s.key]?.note || ''}`.trim()),
-                `${getFloorPct(fl)}%`,
-                fl.photoRef || '',
-              ]);
-              exportCSV(`progress-report-${(currentProject?.name || 'site').replace(/\s+/g, '-')}.csv`, headers, rows);
-            }}
+            onClick={() =>
+              exportCSV(
+                `job-progress-${(currentProject?.name || 'site').replace(/\s+/g, '-')}.csv`,
+                ['Floor / Zone', ...JOB_PROGRESS_STAGES.map((s) => s.label), '%', 'Photo Ref'],
+                jobProgress.floors.map((fl) => [
+                  fl.name,
+                  ...JOB_PROGRESS_STAGES.map((s) => `${fl.cells[s.key]?.status || 'NS'} ${fl.cells[s.key]?.note || ''}`.trim()),
+                  `${getFloorPct(fl)}%`,
+                  fl.photoRef || '',
+                ])
+              )
+            }
             className="inline-flex items-center gap-1.5 bg-[#335DFF] text-white font-bold text-xs px-3 py-2 rounded-xl cursor-pointer"
           >
             <Download size={14} /> Export CSV
@@ -2093,27 +2475,28 @@ export default function App() {
         </div>
       </div>
 
-      {/* Metadata (Building / House / Job Details & Dates) */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+      {/* Metadata Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-white border border-slate-200 rounded-2xl p-4 text-xs">
         {[
-          ['project', 'Job / Building Name', 'text'],
-          ['reportNo', 'Report # / Period', 'text'],
-          ['reportDate', 'Report Date', 'date'],
-          ['expectedDate', 'Expected Completion Date', 'date'],
-          ['preparedBy', 'Prepared By / Role', 'text'],
-          ['activeFloors', 'Active Floors / Areas', 'text'],
-          ['tempRh', 'Ambient Temp / RH', 'text'],
-          ['hoist', 'Hoist / Material Staging', 'text'],
-        ].map(([key, label, inputType]) => (
-          <div key={key}>
+          { k: 'project', label: 'Job / Building Name', placeholder: 'e.g. Tower A / 123 Main St House' },
+          { k: 'reportNo', label: 'Report # / Period', placeholder: 'e.g. Report #14 — Dec 17–23' },
+          { k: 'reportDate', label: 'Report Date', type: 'date' },
+          { k: 'expectedDate', label: 'Expected Completion Date', type: 'date' },
+          { k: 'preparedBy', label: 'Prepared By / Role', placeholder: 'Superintendent / PM' },
+          { k: 'activeFloors', label: 'Active Floors / Areas', placeholder: 'e.g. Main Floor & 2nd Floor' },
+          { k: 'tempRh', label: 'Ambient Temp / RH', placeholder: 'e.g. 19°C / 42% RH' },
+          { k: 'hoist', label: 'Hoist / Material Staging', placeholder: 'Delivery & staging notes' },
+        ].map(({ k, label, placeholder, type }) => (
+          <div key={k}>
             <label className="block font-bold text-slate-500 mb-1">{label}</label>
             <input
-              type={inputType}
-              value={jobProgress.meta[key] || ''}
+              type={type || 'text'}
+              value={jobProgress.meta[k] || ''}
               onChange={(e) =>
-                setJobProgress((p) => ({ ...p, meta: { ...p.meta, [key]: e.target.value } }))
+                setJobProgress((p) => ({ ...p, meta: { ...p.meta, [k]: e.target.value } }))
               }
-              className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-slate-50 print:bg-white print:border-slate-300"
+              placeholder={placeholder || ''}
+              className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-slate-50"
             />
           </div>
         ))}
@@ -2124,20 +2507,20 @@ export default function App() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-extrabold text-slate-900">Floor-by-Floor Progress Matrix</h2>
-            <p className="text-[11px] text-slate-500">Tap any badge (NS → IP → QC → C) to update progress automatically</p>
+            <p className="text-[11px] text-slate-500">Tap any status badge to cycle: NS → IP → QC → C</p>
           </div>
           <div className="flex items-center gap-2 print:hidden">
             <input
               value={newFloorName}
               onChange={(e) => setNewFloorName(e.target.value)}
               placeholder="New floor (e.g. Level 19)"
-              className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
+              className="px-2.5 py-1.5 text-xs border rounded-lg bg-slate-50"
             />
             <button
               onClick={() => {
                 if (!newFloorName.trim()) return;
-                setJobProgress((prev) => ({
-                  ...prev,
+                setJobProgress((p) => ({
+                  ...p,
                   floors: [
                     {
                       id: genId('fl'),
@@ -2145,126 +2528,98 @@ export default function App() {
                       photoRef: '',
                       cells: Object.fromEntries(JOB_PROGRESS_STAGES.map((s) => [s.key, { status: 'NS', note: '' }])),
                     },
-                    ...prev.floors,
+                    ...p.floors,
                   ],
                 }));
                 setNewFloorName('');
               }}
-              className="px-3 py-1.5 text-xs font-bold bg-[#335DFF] text-white rounded-lg cursor-pointer"
+              className="px-3 py-1.5 bg-[#335DFF] text-white text-xs font-bold rounded-lg cursor-pointer"
             >
               + Add Floor
             </button>
           </div>
         </div>
 
-        {jobProgress.floors.length === 0 ? (
-          <div className="p-6 text-center text-xs text-slate-500 border-2 border-dashed border-slate-200 rounded-xl">
-            No floors added for this job site yet. Use &quot;+ Add Floor&quot; above to start tracking.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                  <th className="px-3 py-2.5 font-bold">Floor / Zone</th>
-                  {JOB_PROGRESS_STAGES.map((s) => (
-                    <th key={s.key} className="px-3 py-2.5 font-bold">{s.label}</th>
-                  ))}
-                  <th className="px-3 py-2.5 font-bold text-right">%</th>
-                  <th className="px-3 py-2.5 font-bold">Photo</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {jobProgress.floors.map((fl) => (
-                  <tr key={fl.id} className="hover:bg-slate-50/70">
-                    <td className="px-3 py-2.5 font-extrabold text-slate-900 whitespace-nowrap">{fl.name}</td>
-                    {JOB_PROGRESS_STAGES.map((s) => {
-                      const cell = fl.cells[s.key] || { status: 'NS', note: '' };
-                      const meta = JP_STATUS_META[cell.status] || JP_STATUS_META.NS;
-                      return (
-                        <td key={s.key} className="px-3 py-2.5 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              onClick={() => cycleFloorCell(fl.id, s.key)}
-                              className={`text-[10px] font-extrabold px-2 py-0.5 rounded border cursor-pointer ${meta.cls}`}
-                            >
-                              {cell.status}
-                            </button>
-                            <input
-                              value={cell.note || ''}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setJobProgress((p) => ({
-                                  ...p,
-                                  floors: p.floors.map((f) =>
-                                    f.id === fl.id
-                                      ? { ...f, cells: { ...f.cells, [s.key]: { ...f.cells[s.key], note: val } } }
-                                      : f
-                                  ),
-                                }));
-                              }}
-                              placeholder="note"
-                              className="w-16 text-[10px] px-1 py-0.5 border border-transparent hover:border-slate-200 focus:border-slate-300 rounded bg-transparent focus:bg-white focus:outline-none"
-                            />
-                          </div>
-                        </td>
-                      );
-                    })}
-                    <td className="px-3 py-2.5 text-right font-extrabold text-slate-900">{getFloorPct(fl)}%</td>
-                    <td className="px-3 py-2.5">
-                      <input
-                        value={fl.photoRef || ''}
-                        onChange={(e) =>
-                          setJobProgress((p) => ({
-                            ...p,
-                            floors: p.floors.map((f) => (f.id === fl.id ? { ...f, photoRef: e.target.value } : f)),
-                          }))
-                        }
-                        className="w-14 text-[11px] px-1.5 py-0.5 border border-slate-200 rounded bg-slate-50"
-                      />
-                    </td>
-                  </tr>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-y border-slate-200 text-slate-600">
+                <th className="px-3 py-2 font-bold">Floor / Zone</th>
+                {JOB_PROGRESS_STAGES.map((s) => (
+                  <th key={s.key} className="px-2 py-2 font-bold">{s.label}</th>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                <th className="px-2 py-2 font-bold text-right">%</th>
+                <th className="px-2 py-2 font-bold">Photo</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {jobProgress.floors.map((fl) => (
+                <tr key={fl.id} className="hover:bg-slate-50">
+                  <td className="px-3 py-2 font-bold text-slate-900 whitespace-nowrap">{fl.name}</td>
+                  {JOB_PROGRESS_STAGES.map((s) => {
+                    const cell = fl.cells[s.key] || { status: 'NS', note: '' };
+                    const meta = JP_STATUS_META[cell.status] || JP_STATUS_META.NS;
+                    return (
+                      <td key={s.key} className="px-2 py-2 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => cycleFloorCell(fl.id, s.key)}
+                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded border cursor-pointer ${meta.cls}`}
+                          >
+                            {cell.status}
+                          </button>
+                          <input
+                            value={cell.note || ''}
+                            onChange={(e) =>
+                              setJobProgress((p) => ({
+                                ...p,
+                                floors: p.floors.map((x) =>
+                                  x.id === fl.id
+                                    ? { ...x, cells: { ...x.cells, [s.key]: { ...cell, note: e.target.value } } }
+                                    : x
+                                ),
+                              }))
+                            }
+                            placeholder="+note"
+                            className="w-16 text-[10px] bg-transparent border-b border-transparent focus:border-slate-300 focus:outline-none text-slate-600"
+                          />
+                        </div>
+                      </td>
+                    );
+                  })}
+                  <td className="px-2 py-2 text-right font-extrabold text-slate-900">{getFloorPct(fl)}%</td>
+                  <td className="px-2 py-2">
+                    <input
+                      value={fl.photoRef || ''}
+                      onChange={(e) =>
+                        setJobProgress((p) => ({
+                          ...p,
+                          floors: p.floors.map((x) => (x.id === fl.id ? { ...x, photoRef: e.target.value } : x)),
+                        }))
+                      }
+                      className="w-14 text-[11px] bg-transparent border-b border-slate-200 focus:outline-none"
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* Blockers */}
       <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
         <h2 className="text-base font-extrabold text-slate-900">Blockers, RFIs &amp; Backcharges</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 print:hidden">
-          <input value={newBlocker.floor} onChange={(e) => setNewBlocker({ ...newBlocker, floor: e.target.value })} placeholder="Floor / Suite" className="px-2.5 py-1.5 text-xs border rounded-lg" />
-          <input value={newBlocker.issue} onChange={(e) => setNewBlocker({ ...newBlocker, issue: e.target.value })} placeholder="Issue / Blocker" className="sm:col-span-2 px-2.5 py-1.5 text-xs border rounded-lg" />
-          <input value={newBlocker.owner} onChange={(e) => setNewBlocker({ ...newBlocker, owner: e.target.value })} placeholder="Owner" className="px-2.5 py-1.5 text-xs border rounded-lg" />
-          <button
-            onClick={() => {
-              if (!newBlocker.issue.trim()) return;
-              setJobProgress((p) => ({
-                ...p,
-                blockers: [
-                  ...p.blockers,
-                  { id: `BLK-0${p.blockers.length + 1}`, ...newBlocker },
-                ],
-              }));
-              setNewBlocker({ floor: '', issue: '', owner: '', targetDate: '', status: 'Open' });
-            }}
-            className="bg-slate-900 text-white text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer"
-          >
-            + Add Blocker
-          </button>
-        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
+            <thead className="bg-slate-50 border-y text-slate-600">
               <tr>
                 <th className="px-3 py-2">ID</th>
                 <th className="px-3 py-2">Floor / Suite</th>
                 <th className="px-3 py-2">Issue</th>
                 <th className="px-3 py-2">Owner</th>
                 <th className="px-3 py-2">Status</th>
-                <th className="px-3 py-2 text-right print:hidden"></th>
+                <th className="px-3 py-2 print:hidden"></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -2277,9 +2632,7 @@ export default function App() {
                   <td className="px-3 py-2 font-semibold">{b.status}</td>
                   <td className="px-3 py-2 text-right print:hidden">
                     <button
-                      onClick={() =>
-                        setJobProgress((p) => ({ ...p, blockers: p.blockers.filter((x) => x.id !== b.id) }))
-                      }
+                      onClick={() => setJobProgress((p) => ({ ...p, blockers: p.blockers.filter((x) => x.id !== b.id) }))}
                       className="text-slate-400 hover:text-red-600 cursor-pointer"
                     >
                       <Trash2 size={13} />
@@ -2290,21 +2643,37 @@ export default function App() {
             </tbody>
           </table>
         </div>
+        <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 print:hidden">
+          <input value={newBlocker.floor} onChange={(e) => setNewBlocker({ ...newBlocker, floor: e.target.value })} placeholder="Floor / Suite" className="px-2.5 py-1.5 text-xs border rounded-lg" />
+          <input value={newBlocker.issue} onChange={(e) => setNewBlocker({ ...newBlocker, issue: e.target.value })} placeholder="Blocker description" className="sm:col-span-2 px-2.5 py-1.5 text-xs border rounded-lg" />
+          <input value={newBlocker.owner} onChange={(e) => setNewBlocker({ ...newBlocker, owner: e.target.value })} placeholder="Owner" className="px-2.5 py-1.5 text-xs border rounded-lg" />
+          <button
+            onClick={() => {
+              if (!newBlocker.issue.trim()) return;
+              const nextId = `BLK-${String(jobProgress.blockers.length + 1).padStart(2, '0')}`;
+              setJobProgress((p) => ({ ...p, blockers: [...p.blockers, { ...newBlocker, id: nextId }] }));
+              setNewBlocker({ floor: '', issue: '', owner: '', targetDate: '', status: 'Open' });
+            }}
+            className="bg-slate-900 text-white text-xs font-bold rounded-lg py-1.5 cursor-pointer"
+          >
+            + Add Blocker
+          </button>
+        </div>
       </div>
 
       {/* Sign-Off */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white border border-slate-200 rounded-2xl p-4 text-xs">
         <div>
-          <label className="font-bold text-slate-500 block mb-1">Prepared By</label>
-          <input value={jobProgress.signOff.preparedBy} onChange={(e) => setJobProgress((p) => ({ ...p, signOff: { ...p.signOff, preparedBy: e.target.value } }))} className="w-full px-2.5 py-1.5 border rounded-lg bg-slate-50" />
+          <label className="block font-bold text-slate-500 mb-1">Prepared By</label>
+          <input value={jobProgress.signOff.preparedBy || ''} onChange={(e) => setJobProgress((p) => ({ ...p, signOff: { ...p.signOff, preparedBy: e.target.value } }))} className="w-full px-2.5 py-1.5 border rounded-lg bg-slate-50" />
         </div>
         <div>
-          <label className="font-bold text-slate-500 block mb-1">GC Site Super</label>
-          <input value={jobProgress.signOff.gcSuper} onChange={(e) => setJobProgress((p) => ({ ...p, signOff: { ...p.signOff, gcSuper: e.target.value } }))} className="w-full px-2.5 py-1.5 border rounded-lg bg-slate-50" />
+          <label className="block font-bold text-slate-500 mb-1">GC Site Super</label>
+          <input value={jobProgress.signOff.gcSuper || ''} onChange={(e) => setJobProgress((p) => ({ ...p, signOff: { ...p.signOff, gcSuper: e.target.value } }))} className="w-full px-2.5 py-1.5 border rounded-lg bg-slate-50" />
         </div>
         <div>
-          <label className="font-bold text-slate-500 block mb-1">Date</label>
-          <input type="date" value={jobProgress.signOff.date} onChange={(e) => setJobProgress((p) => ({ ...p, signOff: { ...p.signOff, date: e.target.value } }))} className="w-full px-2.5 py-1.5 border rounded-lg bg-slate-50" />
+          <label className="block font-bold text-slate-500 mb-1">Date</label>
+          <input type="date" value={jobProgress.signOff.date || ''} onChange={(e) => setJobProgress((p) => ({ ...p, signOff: { ...p.signOff, date: e.target.value } }))} className="w-full px-2.5 py-1.5 border rounded-lg bg-slate-50" />
         </div>
       </div>
     </div>
@@ -2807,6 +3176,8 @@ export default function App() {
     { id: 'tasks', label: 'Task Board', icon: KanbanSquare },
     { id: 'job_progress', label: 'Job Progress', icon: ClipboardCheck },
     { id: 'materials', label: 'Materials', icon: Package, badge: toOrderCount },
+    { id: 'tools', label: 'Tools', icon: Wrench },
+    { id: 'timesheet', label: 'Timesheet', icon: Receipt },
     { id: 'blueprints', label: 'Blueprints', icon: MapIcon },
     { id: 'todos', label: 'To-Do Lists', icon: CheckSquare },
     { id: 'employees', label: 'Employees', icon: Users },
@@ -2924,6 +3295,8 @@ export default function App() {
           {activeTab === 'tasks' && renderTasks()}
           {activeTab === 'job_progress' && renderJobProgress()}
           {activeTab === 'materials' && renderMaterials()}
+          {activeTab === 'tools' && renderTools()}
+          {activeTab === 'timesheet' && renderTimesheet()}
           {activeTab === 'blueprints' && renderBlueprints()}
           {activeTab === 'todos' && renderTodos()}
           {activeTab === 'employees' && renderEmployees()}
@@ -3026,76 +3399,100 @@ export default function App() {
                 placeholder="Location / Room / Floor (used on Material Orders)"
                 className="w-full px-3 py-2 text-xs border rounded-xl"
               />
-              {(taskForm.status === 'In Progress' || taskForm.status === 'Completed') && (
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    {taskForm.status === 'Completed' ? 'Completed by' : 'Being done by'}
-                  </label>
-                  <select
-                    value={taskForm.assignee}
-                    onChange={(e) => setTaskForm({ ...taskForm, assignee: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border rounded-xl bg-white"
-                  >
-                    <option value="">Select employee...</option>
-                    {employees.map((emp) => (
-                      <option key={emp.id} value={emp.name}>{emp.name} ({emp.role})</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {/* Smart Material Picker */}
-              <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 space-y-2">
-                <p className="text-xs font-bold text-amber-900">
-                  {taskForm.status === 'Completed' ? 'Leftover Materials' : 'Required Materials (sent to To Order)'}
-                </p>
-                <div className="grid grid-cols-12 gap-1.5">
-                  <input
-                    list="mat-types-dl"
-                    value={taskMatInput.type}
-                    onChange={(e) => setTaskMatInput((p) => ({ ...p, type: e.target.value }))}
-                    placeholder="Material type"
-                    className="col-span-5 px-2.5 py-1.5 text-xs bg-white border rounded-lg"
-                  />
-                  <datalist id="mat-types-dl">
-                    {knownMaterialTypes.map((t) => <option key={t} value={t} />)}
-                  </datalist>
-                  <input
-                    list="mat-sizes-dl"
-                    value={taskMatInput.size}
-                    onChange={(e) => setTaskMatInput((p) => ({ ...p, size: e.target.value }))}
-                    placeholder="Size"
-                    className="col-span-3 px-2.5 py-1.5 text-xs bg-white border rounded-lg"
-                  />
-                  <datalist id="mat-sizes-dl">
-                    {getKnownSizesFor(taskMatInput.type).map((s) => <option key={s} value={s} />)}
-                  </datalist>
-                  <input
-                    value={taskMatInput.quantity}
-                    onChange={(e) => setTaskMatInput((p) => ({ ...p, quantity: e.target.value }))}
-                    placeholder="Qty"
-                    className="col-span-3 px-2.5 py-1.5 text-xs bg-white border rounded-lg"
-                  />
-                  <button type="button" onClick={handleAddMatToTaskForm} className="col-span-1 bg-slate-900 text-white rounded-lg flex items-center justify-center cursor-pointer">
-                    <Plus size={14} />
-                  </button>
-                </div>
-                {(taskForm[taskForm.status === 'Completed' ? 'leftoverMaterials' : 'materials'] || []).map((m) => (
-                  <div key={m.id} className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border text-xs">
-                    <span><b>{m.type}</b> {m.size ? `(${m.size})` : ''} — {m.quantity}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const field = taskForm.status === 'Completed' ? 'leftoverMaterials' : 'materials';
-                        setTaskForm((prev) => ({ ...prev, [field]: prev[field].filter((x) => x.id !== m.id) }));
-                      }}
-                      className="text-slate-400 hover:text-red-600 cursor-pointer"
-                    >
-                      <X size={13} />
-                    </button>
-                  </div>
-                ))}
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={taskForm.assignee}
+                  onChange={(e) => setTaskForm({ ...taskForm, assignee: e.target.value })}
+                  className="px-3 py-2 text-xs border rounded-xl bg-white"
+                >
+                  <option value="">Unassigned</option>
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.name}>{emp.name} ({emp.role})</option>
+                  ))}
+                </select>
+                <input
+                  type="date"
+                  value={taskForm.dueDate}
+                  onChange={(e) => setTaskForm({ ...taskForm, dueDate: e.target.value })}
+                  className="px-3 py-2 text-xs border rounded-xl bg-white"
+                />
               </div>
+
+              {/* Materials / Leftovers for Task */}
+              {(() => {
+                const isCompleted = taskForm.status === 'Completed';
+                const field = isCompleted ? 'leftoverMaterials' : 'materials';
+                const list = taskForm[field] || [];
+                return (
+                  <div
+                    className={`rounded-xl border p-3 space-y-2 ${
+                      isCompleted ? 'bg-emerald-50/70 border-emerald-200' : 'bg-amber-50/70 border-amber-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase text-slate-800">
+                        {isCompleted ? 'Leftover Materials' : 'Required Materials → To Order'}
+                      </span>
+                      <span className="text-[10px] font-bold text-slate-600">{list.length} item(s)</span>
+                    </div>
+                    <div className="grid grid-cols-12 gap-1.5">
+                      <input
+                        list="task-mat-types"
+                        value={taskMatInput.type}
+                        onChange={(e) => setTaskMatInput((p) => ({ ...p, type: e.target.value }))}
+                        placeholder="Material type"
+                        className="col-span-5 px-2.5 py-1.5 text-xs bg-white border rounded-lg"
+                      />
+                      <datalist id="task-mat-types">
+                        {knownMaterialTypes.map((t) => <option key={t} value={t} />)}
+                      </datalist>
+                      <input
+                        value={taskMatInput.size}
+                        onChange={(e) => setTaskMatInput((p) => ({ ...p, size: e.target.value }))}
+                        placeholder="Size (10')"
+                        className="col-span-3 px-2.5 py-1.5 text-xs bg-white border rounded-lg"
+                      />
+                      <input
+                        value={taskMatInput.quantity}
+                        onChange={(e) => setTaskMatInput((p) => ({ ...p, quantity: e.target.value }))}
+                        placeholder="Qty"
+                        className="col-span-3 px-2.5 py-1.5 text-xs bg-white border rounded-lg"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddMatToTaskForm}
+                        className="col-span-1 bg-slate-900 text-white rounded-lg flex items-center justify-center cursor-pointer"
+                        title="Add material"
+                      >
+                        <Plus size={14} />
+                      </button>
+                    </div>
+                    {list.length > 0 && (
+                      <div className="space-y-1">
+                        {list.map((m) => (
+                          <div key={m.id} className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border text-xs">
+                            <span>
+                              <b>{m.type}</b> {m.size ? `(${m.size})` : ''} — {m.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setTaskForm((prev) => ({
+                                  ...prev,
+                                  [field]: (prev[field] || []).filter((x) => x.id !== m.id),
+                                }))
+                              }
+                              className="text-slate-400 hover:text-red-600 cursor-pointer"
+                            >
+                              <X size={13} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <textarea
                 rows={2}
@@ -3106,8 +3503,17 @@ export default function App() {
               />
 
               <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowTaskModal(false)} className="px-4 py-2 text-xs font-bold text-slate-600 cursor-pointer">Cancel</button>
-                <button type="submit" className="px-5 py-2 text-xs font-bold bg-[#335DFF] text-white rounded-xl cursor-pointer">
+                <button
+                  type="button"
+                  onClick={() => setShowTaskModal(false)}
+                  className="px-4 py-2 text-xs font-bold text-slate-600 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 text-xs font-bold bg-[#335DFF] text-white rounded-xl cursor-pointer"
+                >
                   {editingTask ? 'Save Changes' : 'Create Task'}
                 </button>
               </div>
@@ -3116,36 +3522,327 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL: TASK DETAILS */}
-      {detailTask && (
+      {/* MODAL: ADD / EDIT TOOL */}
+      {showToolModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-3">
-          <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden">
-            <div className="px-5 py-4 bg-slate-900 text-white flex items-start justify-between gap-2">
-              <div>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full" style={{ backgroundColor: getStageColor(detailTask.stage) }}>{detailTask.stage}</span>
-                <h3 className="font-bold text-base mt-1">{detailTask.title}</h3>
-                <p className="text-xs text-slate-300">{detailTask.area}</p>
-              </div>
-              <button onClick={() => setDetailTaskId(null)} className="cursor-pointer"><X size={18} /></button>
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
+              <h3 className="font-bold">{editingTool ? 'Edit Tool' : 'Add Tool'}</h3>
+              <button onClick={() => setShowToolModal(false)} className="cursor-pointer"><X size={18} /></button>
             </div>
-            <div className="p-5 space-y-3 text-xs">
-              <div className="flex flex-wrap gap-2">
-                {STATUSES.map((s) => (
+            <form onSubmit={handleSaveTool} className="p-5 space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-600 mb-1">Tool Type / Name *</label>
+                <input
+                  required
+                  value={toolForm.name}
+                  onChange={(e) => setToolForm({ ...toolForm, name: e.target.value })}
+                  placeholder="e.g. Drywall Screwgun, Impact Driver, Laser"
+                  className="w-full px-3 py-2 border rounded-xl"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-bold text-slate-600 mb-1">Brand</label>
+                  <input
+                    value={toolForm.brand}
+                    onChange={(e) => setToolForm({ ...toolForm, brand: e.target.value })}
+                    placeholder="e.g. DeWalt, Milwaukee"
+                    className="w-full px-3 py-2 border rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-600 mb-1">Serial #</label>
+                  <input
+                    value={toolForm.serial}
+                    onChange={(e) => setToolForm({ ...toolForm, serial: e.target.value })}
+                    placeholder="Serial number"
+                    className="w-full px-3 py-2 border rounded-xl"
+                  />
+                </div>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+                <label className="flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={toolForm.hasBattery}
+                    onChange={(e) => setToolForm({ ...toolForm, hasBattery: e.target.checked })}
+                  />
+                  Includes Battery?
+                </label>
+                {toolForm.hasBattery && (
+                  <div className="flex items-center gap-2 pt-1">
+                    <label className="text-slate-600 font-semibold">How many batteries?</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="20"
+                      value={toolForm.batteryCount}
+                      onChange={(e) => setToolForm({ ...toolForm, batteryCount: e.target.value })}
+                      className="w-20 px-2.5 py-1 border rounded-lg bg-white font-bold"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <label className="block font-bold text-slate-600">Location / Assignment</label>
+                <div className="grid grid-cols-2 gap-2">
                   <button
-                    key={s}
-                    onClick={() => setTasks((prev) => prev.map((t) => (t.id === detailTask.id ? { ...t, status: s } : t)))}
-                    className={`px-3 py-1.5 rounded-lg font-bold border cursor-pointer ${
-                      detailTask.status === s ? 'bg-[#335DFF] text-white border-[#335DFF]' : 'bg-white border-slate-200'
+                    type="button"
+                    onClick={() => setToolForm({ ...toolForm, locationType: 'shack', assignee: '' })}
+                    className={`py-2 px-3 rounded-xl border font-bold cursor-pointer ${
+                      toolForm.locationType === 'shack'
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white text-slate-700 border-slate-300'
                     }`}
                   >
-                    {s}
+                    Send to Shack
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setToolForm({
+                        ...toolForm,
+                        locationType: 'employee',
+                        assignee: toolForm.assignee || employees[0]?.name || '',
+                      })
+                    }
+                    className={`py-2 px-3 rounded-xl border font-bold cursor-pointer ${
+                      toolForm.locationType === 'employee'
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    Assign to Employee
+                  </button>
+                </div>
+                {toolForm.locationType === 'employee' && (
+                  <select
+                    required
+                    value={toolForm.assignee}
+                    onChange={(e) => setToolForm({ ...toolForm, assignee: e.target.value })}
+                    className="w-full px-3 py-2 border rounded-xl bg-white"
+                  >
+                    <option value="">Select employee...</option>
+                    {employees.map((emp) => (
+                      <option key={emp.id} value={emp.name}>
+                        {emp.name} ({emp.role})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
-              {detailTask.assignee && <p><b>Employee:</b> {detailTask.assignee}</p>}
-              {detailTask.notes && <p className="bg-slate-50 p-3 rounded-xl border">{detailTask.notes}</p>}
+
               <div className="flex justify-end gap-2 pt-2">
-                <button onClick={() => { openEditTask(detailTask); setDetailTaskId(null); }} className="px-4 py-2 bg-slate-900 text-white font-bold rounded-xl cursor-pointer">Edit Task</button>
+                <button type="button" onClick={() => setShowToolModal(false)} className="px-4 py-2 font-bold text-slate-600 cursor-pointer">
+                  Cancel
+                </button>
+                <button type="submit" className="px-5 py-2 font-bold bg-[#335DFF] text-white rounded-xl cursor-pointer">
+                  {editingTool ? 'Save Changes' : 'Add Tool'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: NEW / EDIT TIMESHEET ENTRY */}
+      {showTsModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-3">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
+              <h3 className="font-bold">{editingTs ? 'Edit Timesheet Entry' : 'New Timesheet Entry'}</h3>
+              <button onClick={() => setShowTsModal(false)} className="cursor-pointer"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleSaveTimesheet} className="p-5 space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-600 mb-1">Employee *</label>
+                <select
+                  required
+                  value={tsForm.employeeName}
+                  onChange={(e) => setTsForm({ ...tsForm, employeeName: e.target.value })}
+                  className="w-full px-3 py-2 border rounded-xl bg-white"
+                >
+                  <option value="">Select employee...</option>
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.name}>{emp.name} ({emp.role})</option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-bold text-slate-600 mb-1">Date</label>
+                  <input
+                    type="date"
+                    value={tsForm.date}
+                    onChange={(e) => setTsForm({ ...tsForm, date: e.target.value })}
+                    className="w-full px-3 py-2 border rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-600 mb-1">Period (optional)</label>
+                  <input
+                    value={tsForm.period}
+                    onChange={(e) => setTsForm({ ...tsForm, period: e.target.value })}
+                    placeholder="e.g. Week 52"
+                    className="w-full px-3 py-2 border rounded-xl"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-600 mb-1">Work Description</label>
+                <input
+                  value={tsForm.workDescription}
+                  onChange={(e) => setTsForm({ ...tsForm, workDescription: e.target.value })}
+                  placeholder="e.g. Boarding 5/8 Type X — 2nd Floor"
+                  className="w-full px-3 py-2 border rounded-xl"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTsForm({ ...tsForm, billingMode: 'sqft' })}
+                  className={`py-2 px-3 rounded-xl border font-bold cursor-pointer ${
+                    tsForm.billingMode === 'sqft'
+                      ? 'bg-[#335DFF] text-white border-[#335DFF]'
+                      : 'bg-white text-slate-700 border-slate-300'
+                  }`}
+                >
+                  By Sq Ft
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTsForm({ ...tsForm, billingMode: 'hourly' })}
+                  className={`py-2 px-3 rounded-xl border font-bold cursor-pointer ${
+                    tsForm.billingMode === 'hourly'
+                      ? 'bg-[#335DFF] text-white border-[#335DFF]'
+                      : 'bg-white text-slate-700 border-slate-300'
+                  }`}
+                >
+                  By Hour
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-bold text-slate-600 mb-1">
+                    {tsForm.billingMode === 'sqft' ? 'Square Feet (sq ft)' : 'Hours (hrs)'}
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={tsForm.quantity}
+                    onChange={(e) => setTsForm({ ...tsForm, quantity: e.target.value })}
+                    placeholder={tsForm.billingMode === 'sqft' ? 'e.g. 1200' : 'e.g. 40'}
+                    className="w-full px-3 py-2 border rounded-xl font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-600 mb-1">
+                    {tsForm.billingMode === 'sqft' ? 'Rate per sq ft ($)' : 'Rate per hour ($)'}
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={tsForm.rate}
+                    onChange={(e) => setTsForm({ ...tsForm, rate: e.target.value })}
+                    placeholder={tsForm.billingMode === 'sqft' ? 'e.g. 0.45' : 'e.g. 35'}
+                    className="w-full px-3 py-2 border rounded-xl font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex items-center justify-between">
+                <span className="font-bold text-slate-600">Calculated Total</span>
+                <span className="text-lg font-extrabold text-slate-900">
+                  ${((parseFloat(tsForm.quantity) || 0) * (parseFloat(tsForm.rate) || 0)).toFixed(2)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={tsForm.status}
+                  onChange={(e) => setTsForm({ ...tsForm, status: e.target.value })}
+                  className="px-3 py-2 border rounded-xl bg-white"
+                >
+                  <option value="Pending">Pending</option>
+                  <option value="Paid">Paid</option>
+                </select>
+                <input
+                  value={tsForm.notes}
+                  onChange={(e) => setTsForm({ ...tsForm, notes: e.target.value })}
+                  placeholder="Optional notes..."
+                  className="px-3 py-2 border rounded-xl"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowTsModal(false)} className="px-4 py-2 font-bold text-slate-600 cursor-pointer">
+                  Cancel
+                </button>
+                <button type="submit" className="px-5 py-2 font-bold bg-[#335DFF] text-white rounded-xl cursor-pointer">
+                  {editingTs ? 'Save Changes' : 'Save Entry'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: PAYMENT RECEIPT */}
+      {receiptTs && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-3">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-[#0F172A] text-white flex items-center justify-between">
+              <h3 className="font-bold">Payment Receipt</h3>
+              <button onClick={() => setReceiptTs(null)} className="cursor-pointer"><X size={18} /></button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <div className="border-b border-slate-200 pb-2">
+                <p className="text-sm font-extrabold text-slate-900 uppercase">Vision Drywall</p>
+                <p className="text-slate-500">{currentProject?.name}{currentProject?.address ? ` • ${currentProject.address}` : ''}</p>
+              </div>
+              <div className="space-y-1.5">
+                <div className="flex justify-between"><span className="text-slate-500">Employee</span><span className="font-bold">{receiptTs.employeeName}</span></div>
+                <div className="flex justify-between"><span className="text-slate-500">Date / Period</span><span className="font-bold">{receiptTs.date}{receiptTs.period ? ` (${receiptTs.period})` : ''}</span></div>
+                <div className="flex justify-between"><span className="text-slate-500">Work</span><span className="font-bold">{receiptTs.workDescription}</span></div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Calculation</span>
+                  <span className="font-bold">
+                    {receiptTs.quantity} {receiptTs.billingMode === 'sqft' ? 'sq ft' : 'hrs'} × ${Number(receiptTs.rate).toFixed(2)}
+                  </span>
+                </div>
+                <div className="flex justify-between"><span className="text-slate-500">Status</span><span className="font-bold">{receiptTs.status}</span></div>
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex items-center justify-between">
+                <span className="font-extrabold text-slate-700">TOTAL</span>
+                <span className="text-xl font-extrabold text-slate-900">${Number(receiptTs.total).toFixed(2)}</span>
+              </div>
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
+                <button
+                  onClick={() => {
+                    const txt = buildReceiptText(receiptTs);
+                    if (navigator.clipboard) {
+                      navigator.clipboard.writeText(txt).then(() => showToast('Receipt copied!'));
+                    }
+                  }}
+                  className="px-3 py-2 font-bold bg-white border border-slate-300 rounded-xl hover:bg-slate-100 cursor-pointer"
+                >
+                  Copy Text
+                </button>
+                <button
+                  onClick={() => handlePrintReceipt(receiptTs)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 font-bold bg-[#335DFF] text-white rounded-xl cursor-pointer"
+                >
+                  <Printer size={14} /> Print / PDF
+                </button>
               </div>
             </div>
           </div>
@@ -3328,6 +4025,7 @@ export default function App() {
                 <option value="ordered">Ordered</option>
                 <option value="on_site">On Jobsite</option>
                 <option value="leftover">Leftover</option>
+                <option value="shack">Shack</option>
               </select>
               <div className="flex justify-end gap-2 pt-2">
                 <button

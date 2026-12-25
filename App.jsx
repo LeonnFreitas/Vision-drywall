@@ -65,13 +65,14 @@ function VisionDrywallLogo({ size = 34 }) {
 // Leave apiKey empty to keep running in localStorage fallback mode
 // ============================================================================
 const MANUAL_FIREBASE_CONFIG = {
-  apiKey: '',
-  authDomain: '',
-  projectId: '',
-  storageBucket: '',
-  messagingSenderId: '',
-  appId: '',
+  apiKey: 'AIzaSy...',                 // sua API Key
+  authDomain: 'seu-projeto.firebaseapp.com',
+  projectId: 'seu-projeto',
+  storageBucket: 'seu-projeto.firebasestorage.app', // ou .appspot.com
+  messagingSenderId: '123456789012',
+  appId: '1:123456789012:web:abcdef123456',
 };
+
 
 const STORAGE_KEYS = {
   projects: 'vision_drywall_ipad_projects_v1',
@@ -2921,7 +2922,7 @@ export default function App() {
       const dist = getTouchDist(e.touches[0], e.touches[1]);
       if (bpPinchRef.current.startDist > 0) {
         const nextZoom = bpPinchRef.current.startZoom * (dist / bpPinchRef.current.startDist);
-        setBpZoom(Math.max(0.5, Math.min(3.5, +nextZoom.toFixed(2))));
+        setBpZoom(Math.max(0.5, Math.min(5, +nextZoom.toFixed(2))));
       }
     }
   };
@@ -3266,9 +3267,9 @@ export default function App() {
             )}
 
             <div className="ml-auto flex items-center gap-1">
-              <button onClick={() => setBpZoom((z) => Math.max(0.6, +(z - 0.2).toFixed(1)))} className="p-1.5 bg-slate-50 border rounded-lg cursor-pointer"><ZoomOut size={14} /></button>
+              <button onClick={() => setBpZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))} className="p-1.5 bg-slate-50 border rounded-lg cursor-pointer"><ZoomOut size={14} /></button>
               <span className="text-xs font-bold px-1.5">{Math.round(bpZoom * 100)}%</span>
-              <button onClick={() => setBpZoom((z) => Math.min(2.2, +(z + 0.2).toFixed(1)))} className="p-1.5 bg-slate-50 border rounded-lg cursor-pointer"><ZoomIn size={14} /></button>
+              <button onClick={() => setBpZoom((z) => Math.min(5, +(z + 0.25).toFixed(2)))} className="p-1.5 bg-slate-50 border rounded-lg cursor-pointer"><ZoomIn size={14} /></button>
             </div>
           </div>
         )}

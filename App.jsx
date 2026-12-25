@@ -2869,6 +2869,7 @@ export default function App() {
     const pt = getRelPoint(e);
 
     if (draggingPinId) {
+      e.preventDefault();
       setPins((prev) =>
         prev.map((p) => (p.id === draggingPinId ? { ...p, x: pt.x, y: pt.y } : p))
       );
@@ -2876,6 +2877,7 @@ export default function App() {
     }
 
     if (bpDrawingRef.current.active && bpDrawingRef.current.strokeId) {
+      e.preventDefault();
       const sid = bpDrawingRef.current.strokeId;
       setBpAnnotations((prev) => ({
         ...prev,
@@ -3303,16 +3305,28 @@ export default function App() {
                   ? 'cursor-crosshair touch-none'
                   : 'cursor-default'
               }`}
-              style={{ transform: `scale(${bpZoom})` }}
+              style={{
+                transform: `scale(${bpZoom})`,
+                touchAction:
+                  bpTool === 'pen' || bpTool === 'highlighter' || bpTool === 'pin'
+                    ? 'none'
+                    : 'auto',
+              }}
               onPointerDown={handleBpPointerDown}
               onPointerMove={handleBpPointerMove}
               onPointerUp={handleBpPointerUp}
+              onPointerCancel={handleBpPointerUp}
               onPointerLeave={handleBpPointerUp}
               onTouchStart={handleBpTouchStart}
               onTouchMove={handleBpTouchMove}
               onTouchEnd={handleBpTouchEnd}
             >
-              <img src={displaySrc} alt={currentBp.name} draggable={false} className="max-w-full rounded-lg block" />
+              <img
+                src={displaySrc}
+                alt={currentBp.name}
+                draggable={false}
+                className="max-w-full rounded-lg block pointer-events-none select-none"
+              />
 
               {/* Vector Ink Layer (Pen & Highlighter) */}
               <svg

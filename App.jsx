@@ -883,8 +883,11 @@ export default function App() {
   const [activePinId, setActivePinId] = useState(null);
   const [draggingPinId, setDraggingPinId] = useState(null);
   const bpPinPhotoRef = useRef(null);
+  const bpPinCameraRef = useRef(null);
+  const bpPinPdfRef = useRef(null);
   const bpStageRef = useRef(null);
   const bpDrawingRef = useRef({ active: false, strokeId: null });
+  const bpPinchRef = useRef({ active: false, startDist: 0, startZoom: 1 });
 
   useEffect(() => {
     writeLocal('vision_drywall_ipad_bp_annotations_v1', bpAnnotations);
@@ -2829,9 +2832,11 @@ export default function App() {
         page: bpPage,
         x: pt.x,
         y: pt.y,
+        color: '#FBBF24',
         label: `Note #${bpPins.length + 1}`,
         note: '',
         photos: [],
+        files: [],
       };
       setPins((prev) => [...prev, newPin]);
       setActivePinId(newPin.id);
@@ -2884,6 +2889,42 @@ export default function App() {
   const handleBpPointerUp = () => {
     if (draggingPinId) setDraggingPinId(null);
     bpDrawingRef.current = { active: false, strokeId: null };
+  };
+
+  // Two-finger pinch-to-zoom handlers (for iPad / touchscreens)
+  const getTouchDist = (t1, t2) => {
+    const dx = t1.clientX - t2.clientX;
+    const dy = t1.clientY - t2.clientY;
+    return Math.hypot(dx, dy);
+  };
+
+  const handleBpTouchStart = (e) => {
+    if (e.touches.length === 2) {
+      bpPinchRef.current = {
+        active: true,
+        startDist: getTouchDist(e.touches[0], e.touches[1]),
+        startZoom: bpZoom,
+      };
+      // Cancel any active stroke if user starts pinching with two fingers
+      bpDrawingRef.current = { active: false, strokeId: null };
+    }
+  };
+
+  const handleBpTouchMove = (e) => {
+    if (e.touches.length === 2 && bpPinchRef.current.active) {
+      e.preventDefault();
+      const dist = getTouchDist(e.touches[0], e.touches[1]);
+      if (bpPinchRef.current.startDist > 0) {
+        const nextZoom = bpPinchRef.current.startZoom * (dist / bpPinchRef.current.startDist);
+        setBpZoom(Math.max(0.5, Math.min(3.5, +nextZoom.toFixed(2))));
+      }
+    }
+  };
+
+  const handleBpTouchEnd = (e) => {
+    if (e.touches.length < 2) {
+      bpPinchRef.current.active = false;
+    }
   };
 
   const renderBlueprints = () => {
@@ -3267,6 +3308,9 @@ export default function App() {
               onPointerMove={handleBpPointerMove}
               onPointerUp={handleBpPointerUp}
               onPointerLeave={handleBpPointerUp}
+              onTouchStart={handleBpTouchStart}
+              onTouchMove={handleBpTouchMove}
+              onTouchEnd={handleBpTouchEnd}
             >
               <img src={displaySrc} alt={currentBp.name} draggable={false} className="max-w-full rounded-lg block" />
 
@@ -3326,11 +3370,19 @@ export default function App() {
                   }}
                   className="absolute -translate-x-1/2 -translate-y-full flex flex-col items-center cursor-pointer z-10"
                 >
-                  <span className="bg-[#335DFF] text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow whitespace-nowrap flex items-center gap-1">
+                  <span
+                    className="text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow whitespace-nowrap flex items-center gap-1"
+                    style={{ backgroundColor: p.color || '#335DFF' }}
+                  >
                     {p.label}
-                    {p.photos?.length > 0 && <span className="text-amber-300">({p.photos.length} 📷)</span>}
+                    {p.photos?.length > 0 && <span className="text-white/90">({p.photos.length} 📷)</span>}
+                    {p.files?.length > 0 && <span className="text-white/90">({p.files.length} PDF)</span>}
                   </span>
-                  <MapPin size={20} className="text-amber-400 fill-amber-400 drop-shadow" />
+                  <MapPin
+                    size={20}
+                    className="drop-shadow"
+                    style={{ color: p.color || '#FBBF24', fill: p.color || '#FBBF24' }}
+                  />
                 </div>
               ))}
             </div>
@@ -3359,6 +3411,42 @@ export default function App() {
                   />
                 </div>
                 <div>
+                  <label className="block font-bold text-slate-600 mb-1.5">Pin Color</label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {['#FBBF24', '#EF4444', '#F97316', '#10B981', '#335DFF', '#8B5CF6', '#EC4899', '#0F172A'].map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() =>
+                          setPins((prev) =>
+                            prev.map((x) => (x.id === activePin.id ? { ...x, color: c } : x))
+                          )
+                        }
+                        style={{ backgroundColor: c }}
+                        className={`w-6 h-6 rounded-full cursor-pointer border-2 transition ${
+                          (activePin.color || '#FBBF24') === c ? 'border-slate-900 scale-110' : 'border-white shadow'
+                        }`}
+                      />
+                    ))}
+                    <label
+                      title="Pick custom pin color"
+                      className="w-6 h-6 rounded-full border-2 border-dashed border-slate-400 flex items-center justify-center text-xs font-bold text-slate-600 cursor-pointer hover:border-slate-900 relative overflow-hidden"
+                    >
+                      +
+                      <input
+                        type="color"
+                        value={activePin.color || '#FBBF24'}
+                        onChange={(e) =>
+                          setPins((prev) =>
+                            prev.map((x) => (x.id === activePin.id ? { ...x, color: e.target.value } : x))
+                          )
+                        }
+                        className="absolute inset-0 opacity-0 cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                </div>
+                <div>
                   <label className="block font-bold text-slate-600 mb-1">Annotation / Note</label>
                   <textarea
                     rows={4}
@@ -3374,39 +3462,71 @@ export default function App() {
                 </div>
 
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="font-bold text-slate-600">Photos ({activePin.photos?.length || 0})</label>
-                    <input
-                      ref={bpPinPhotoRef}
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const reader = new FileReader();
-                        reader.onload = () => {
-                          setPins((prev) =>
-                            prev.map((x) =>
-                              x.id === activePin.id
-                                ? { ...x, photos: [...(x.photos || []), { id: genId('ph'), url: reader.result }] }
-                                : x
-                            )
-                          );
-                          showToast('Photo attached to pin!');
-                        };
-                        reader.readAsDataURL(file);
-                        e.target.value = '';
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => bpPinPhotoRef.current?.click()}
-                      className="inline-flex items-center gap-1 bg-slate-900 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer"
-                    >
-                      <Upload size={12} /> Add Photo
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        ref={bpPinPhotoRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            setPins((prev) =>
+                              prev.map((x) =>
+                                x.id === activePin.id
+                                  ? { ...x, photos: [...(x.photos || []), { id: genId('ph'), url: reader.result }] }
+                                  : x
+                              )
+                            );
+                            showToast('Photo added from album!');
+                          };
+                          reader.readAsDataURL(file);
+                          e.target.value = '';
+                        }}
+                      />
+                      <input
+                        ref={bpPinCameraRef}
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            setPins((prev) =>
+                              prev.map((x) =>
+                                x.id === activePin.id
+                                  ? { ...x, photos: [...(x.photos || []), { id: genId('ph'), url: reader.result }] }
+                                  : x
+                              )
+                            );
+                            showToast('Photo attached to pin!');
+                          };
+                          reader.readAsDataURL(file);
+                          e.target.value = '';
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => bpPinPhotoRef.current?.click()}
+                        className="inline-flex items-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer"
+                      >
+                        <Upload size={12} /> Photo Album
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => bpPinCameraRef.current?.click()}
+                        className="inline-flex items-center gap-1 bg-slate-900 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer"
+                      >
+                        <Upload size={12} /> Camera
+                      </button>
+                    </div>
                   </div>
                   {(activePin.photos || []).length > 0 && (
                     <div className="grid grid-cols-2 gap-2">
@@ -3427,6 +3547,84 @@ export default function App() {
                             className="absolute top-1 right-1 bg-slate-900/80 text-white p-1 rounded-full cursor-pointer"
                           >
                             <X size={12} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* PDF Attachments */}
+                <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <div className="flex items-center justify-between">
+                    <label className="font-bold text-slate-600">PDF Files ({activePin.files?.length || 0})</label>
+                    <input
+                      ref={bpPinPdfRef}
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          setPins((prev) =>
+                            prev.map((x) =>
+                              x.id === activePin.id
+                                ? {
+                                    ...x,
+                                    files: [
+                                      ...(x.files || []),
+                                      { id: genId('pdf'), name: file.name, url: reader.result },
+                                    ],
+                                  }
+                                : x
+                            )
+                          );
+                          showToast(`PDF "${file.name}" attached!`);
+                        };
+                        reader.readAsDataURL(file);
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => bpPinPdfRef.current?.click()}
+                      className="inline-flex items-center gap-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer"
+                    >
+                      <Upload size={12} /> Add PDF
+                    </button>
+                  </div>
+                  {(activePin.files || []).length > 0 && (
+                    <div className="space-y-1.5">
+                      {activePin.files.map((f) => (
+                        <div
+                          key={f.id}
+                          className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2"
+                        >
+                          <a
+                            href={f.url}
+                            download={f.name}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-bold text-[#335DFF] hover:underline truncate flex-1 pr-2"
+                          >
+                            {f.name}
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPins((prev) =>
+                                prev.map((x) =>
+                                  x.id === activePin.id
+                                    ? { ...x, files: (x.files || []).filter((fl) => fl.id !== f.id) }
+                                    : x
+                                )
+                              )
+                            }
+                            className="text-slate-400 hover:text-red-600 cursor-pointer"
+                          >
+                            <Trash2 size={13} />
                           </button>
                         </div>
                       ))}

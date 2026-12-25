@@ -65,14 +65,13 @@ function VisionDrywallLogo({ size = 34 }) {
 // Leave apiKey empty to keep running in localStorage fallback mode
 // ============================================================================
 const MANUAL_FIREBASE_CONFIG = {
-  apiKey: 'AIzaSy...',                 // sua API Key
-  authDomain: 'seu-projeto.firebaseapp.com',
-  projectId: 'seu-projeto',
-  storageBucket: 'seu-projeto.firebasestorage.app', // ou .appspot.com
-  messagingSenderId: '123456789012',
-  appId: '1:123456789012:web:abcdef123456',
+apiKey: "AIzaSy...",
+authDomain: "vision-drywall-81a86.firebaseapp.com",
+projectId: "vision-drywall-81a86",
+storageBucket: "vision-drywall-81a86.firebasestorage.app",
+messagingSenderId: "871173867342",
+appId: "1:871173867342:web:...",
 };
-
 
 const STORAGE_KEYS = {
   projects: 'vision_drywall_ipad_projects_v1',
@@ -107,6 +106,60 @@ const writeLocal = (key, data) => {
     localStorage.setItem(key, JSON.stringify(data));
   } catch (err) {
     console.warn('localStorage limit reached:', err);
+  }
+};
+
+// ============================================================================
+// INDEXEDDB HELPER FOR LARGE BLUEPRINTS (PDFs / Photos / CAD files)
+// Stores hundreds of MB locally on iPad without hitting the 5MB localStorage cap
+// ============================================================================
+const IDB_NAME = 'vision_drywall_idb_v1';
+const IDB_STORE = 'kv';
+
+const openIdb = () =>
+  new Promise((resolve, reject) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    } catch (err) {
+      reject(err);
+    }
+  });
+
+const idbGet = async (key) => {
+  try {
+    const db = await openIdb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('IndexedDB read error:', err);
+    return null;
+  }
+};
+
+const idbSet = async (key, val) => {
+  try {
+    const db = await openIdb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const req = tx.objectStore(IDB_STORE).put(val, key);
+      req.onsuccess = () => resolve(true);
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('IndexedDB write error:', err);
+    return false;
   }
 };
 
@@ -605,22 +658,51 @@ export default function App() {
     ]);
     return saved.map((b) => (b.projectId ? b : { ...b, projectId: DEFAULT_PROJECT_ID }));
   });
+  const [bpLoadedFromIdb, setBpLoadedFromIdb] = useState(false);
 
   const [allPins, setAllPins] = useState(() => {
-    const saved = readLocal(STORAGE_KEYS.pins, []);
+    const saved = readLocal(STORAGE_KEYS.pins, [
+      {
+        id: 'pin-1',
+        projectId: DEFAULT_PROJECT_ID,
+        bpId: 'bp-sample',
+        page: 1,
+        x: 50,
+        y: 52,
+        color: '#FBBF24',
+        label: 'Main Corridor',
+        note: '',
+        photos: [],
+        files: [],
+        linkedTaskIds: [],
+        linkedMaterialIds: [],
+        linkedToolIds: [],
+      },
+    ]);
     return saved.map((p) => (p.projectId ? p : { ...p, projectId: DEFAULT_PROJECT_ID }));
   });
 
   const [jobProgressMap, setJobProgressMap] = useState(() => {
     const savedMap = readLocal(STORAGE_KEYS.jobProgressMap, null);
     if (savedMap && typeof savedMap === 'object') return savedMap;
-    const legacy = readLocal(STORAGE_KEYS.jobProgressLegacy, DEFAULT_JOB_PROGRESS);
-    return { [DEFAULT_PROJECT_ID]: legacy };
+    const legacy = readLocal(STORAGE_KEYS.jobProgressLegacy, null);
+    return { [DEFAULT_PROJECT_ID]: legacy || DEFAULT_JOB_PROGRESS };
   });
 
-  // Save to localStorage
-  useEffect(() => writeLocal(STORAGE_KEYS.projects, projects), [projects]);
-  useEffect(() => writeLocal(STORAGE_KEYS.selectedProject, selectedProjectId), [selectedProjectId]);
+  // Load large Blueprints (PDFs / images / CAD) from IndexedDB on startup
+  useEffect(() => {
+    let active = true;
+    idbGet(STORAGE_KEYS.blueprints).then((stored) => {
+      if (!active) return;
+      if (Array.isArray(stored) && stored.length > 0) {
+        setAllBlueprints(stored.map((b) => (b.projectId ? b : { ...b, projectId: DEFAULT_PROJECT_ID })));
+      }
+      setBpLoadedFromIdb(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   useEffect(() => writeLocal(STORAGE_KEYS.categories, categories), [categories]);
   useEffect(() => writeLocal(STORAGE_KEYS.tasks, allTasks), [allTasks]);
   useEffect(() => writeLocal(STORAGE_KEYS.employees, employees), [employees]);
@@ -629,7 +711,10 @@ export default function App() {
   useEffect(() => writeLocal(STORAGE_KEYS.tools, allTools), [allTools]);
   useEffect(() => writeLocal(STORAGE_KEYS.timesheets, allTimesheets), [allTimesheets]);
   useEffect(() => writeLocal(STORAGE_KEYS.todos, allTodos), [allTodos]);
-  useEffect(() => writeLocal(STORAGE_KEYS.blueprints, allBlueprints), [allBlueprints]);
+  useEffect(() => {
+    if (!bpLoadedFromIdb) return;
+    idbSet(STORAGE_KEYS.blueprints, allBlueprints);
+  }, [allBlueprints, bpLoadedFromIdb]);
   useEffect(() => writeLocal(STORAGE_KEYS.pins, allPins), [allPins]);
   useEffect(() => writeLocal(STORAGE_KEYS.jobProgressMap, jobProgressMap), [jobProgressMap]);
 

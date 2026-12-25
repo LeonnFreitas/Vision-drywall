@@ -864,6 +864,32 @@ export default function App() {
   const [addPinMode, setAddPinMode] = useState(false);
   const bpUploadRef = useRef(null);
 
+  // Blueprint Annotation & Multi-page PDF States
+  const [bpTool, setBpTool] = useState('select'); // 'select' | 'pin' | 'pen' | 'highlighter' | 'eraser'
+  const [bpColor, setBpColor] = useState('#EF4444');
+  const [bpHighlightColor, setBpHighlightColor] = useState('#FACC15');
+  const [bpStrokeWidth, setBpStrokeWidth] = useState(3);
+  const [bpPenOpacity, setBpPenOpacity] = useState(1);
+  const [bpHighlightWidth, setBpHighlightWidth] = useState(18);
+  const [bpHighlightOpacity, setBpHighlightOpacity] = useState(0.38);
+  const [bpEraserSize, setBpEraserSize] = useState(16);
+  const [bpPencilOnly, setBpPencilOnly] = useState(false);
+  const [bpRedoStack, setBpRedoStack] = useState({});
+  const [bpPage, setBpPage] = useState(1);
+  const [bpTotalPages, setBpTotalPages] = useState(1);
+  const [pdfPageDataUrl, setPdfPageDataUrl] = useState('');
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [bpAnnotations, setBpAnnotations] = useState(() => readLocal('vision_drywall_ipad_bp_annotations_v1', {}));
+  const [activePinId, setActivePinId] = useState(null);
+  const [draggingPinId, setDraggingPinId] = useState(null);
+  const bpPinPhotoRef = useRef(null);
+  const bpStageRef = useRef(null);
+  const bpDrawingRef = useRef({ active: false, strokeId: null });
+
+  useEffect(() => {
+    writeLocal('vision_drywall_ipad_bp_annotations_v1', bpAnnotations);
+  }, [bpAnnotations]);
+
   // Job Progress Forms
   const [newFloorName, setNewFloorName] = useState('');
   const [newBlocker, setNewBlocker] = useState({ floor: '', issue: '', owner: '', targetDate: '', status: 'Open' });
@@ -2683,7 +2709,12 @@ export default function App() {
   // RENDER: BLUEPRINTS
   // ============================================================================
   const currentBp = blueprints.find((b) => b.id === selectedBpId) || blueprints[0] || null;
-  const bpPins = pins.filter((p) => currentBp && p.bpId === currentBp.id);
+  const currentBpKey = currentBp ? `${currentBp.id}::p${bpPage}` : '';
+  const bpPins = pins.filter(
+    (p) => currentBp && p.bpId === currentBp.id && (p.page || 1) === bpPage
+  );
+  const activePin = bpPins.find((p) => p.id === activePinId) || null;
+  const currentStrokes = (currentBpKey && bpAnnotations[currentBpKey]) || [];
 
   const getBpFileKind = (bp) => {
     if (!bp) return 'image';
@@ -2706,9 +2737,161 @@ export default function App() {
     return 'other';
   };
 
+  // Load PDF.js from CDN on demand and render the selected page to an image
+  useEffect(() => {
+    const kind = getBpFileKind(currentBp);
+    if (!currentBp || kind !== 'pdf') {
+      setPdfPageDataUrl('');
+      setBpTotalPages(1);
+      return;
+    }
+
+    let cancelled = false;
+    const loadAndRender = async () => {
+      setPdfLoading(true);
+      try {
+        if (!window.pdfjsLib) {
+          await new Promise((resolve, reject) => {
+            const s = document.createElement('script');
+            s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+            s.onload = resolve;
+            s.onerror = reject;
+            document.head.appendChild(s);
+          });
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+            'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
+
+        const raw = String(currentBp.url || '');
+        let loadingTask;
+        if (raw.startsWith('data:application/pdf')) {
+          const base64 = raw.split(',')[1];
+          const bin = atob(base64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          loadingTask = window.pdfjsLib.getDocument({ data: bytes });
+        } else {
+          loadingTask = window.pdfjsLib.getDocument(raw);
+        }
+
+        const pdf = await loadingTask.promise;
+        if (cancelled) return;
+        setBpTotalPages(pdf.numPages || 1);
+        const safePage = Math.min(Math.max(1, bpPage), pdf.numPages || 1);
+        if (safePage !== bpPage) setBpPage(safePage);
+
+        const page = await pdf.getPage(safePage);
+        const viewport = page.getViewport({ scale: 1.8 });
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        if (!cancelled) {
+          setPdfPageDataUrl(canvas.toDataURL('image/png'));
+        }
+      } catch (err) {
+        console.warn('PDF render error:', err);
+        if (!cancelled) setPdfPageDataUrl('');
+      } finally {
+        if (!cancelled) setPdfLoading(false);
+      }
+    };
+
+    loadAndRender();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentBp?.id, currentBp?.url, bpPage]);
+
+  const getRelPoint = (e) => {
+    const rect = bpStageRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
+    return {
+      x: Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)),
+      y: Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100)),
+    };
+  };
+
+  const handleBpPointerDown = (e) => {
+    if (!currentBp) return;
+    if (draggingPinId) return;
+    if (bpPencilOnly && e.pointerType === 'touch' && (bpTool === 'pen' || bpTool === 'highlighter')) {
+      return; // Palm rejection: only Apple Pencil / mouse draws
+    }
+    const pt = getRelPoint(e);
+
+    if (bpTool === 'pin') {
+      const newPin = {
+        id: genId('pin'),
+        projectId: selectedProjectId,
+        bpId: currentBp.id,
+        page: bpPage,
+        x: pt.x,
+        y: pt.y,
+        label: `Note #${bpPins.length + 1}`,
+        note: '',
+        photos: [],
+      };
+      setPins((prev) => [...prev, newPin]);
+      setActivePinId(newPin.id);
+      setBpTool('select');
+      showToast('Note pin created!');
+      return;
+    }
+
+    if (bpTool === 'pen' || bpTool === 'highlighter') {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      const strokeId = genId('stk');
+      const newStroke = {
+        id: strokeId,
+        tool: bpTool,
+        color: bpTool === 'highlighter' ? bpHighlightColor : bpColor,
+        width: bpTool === 'highlighter' ? bpHighlightWidth : bpStrokeWidth,
+        opacity: bpTool === 'highlighter' ? bpHighlightOpacity : bpPenOpacity,
+        points: [pt],
+      };
+      bpDrawingRef.current = { active: true, strokeId };
+      setBpRedoStack((prev) => ({ ...prev, [currentBpKey]: [] }));
+      setBpAnnotations((prev) => ({
+        ...prev,
+        [currentBpKey]: [...(prev[currentBpKey] || []), newStroke],
+      }));
+    }
+  };
+
+  const handleBpPointerMove = (e) => {
+    const pt = getRelPoint(e);
+
+    if (draggingPinId) {
+      setPins((prev) =>
+        prev.map((p) => (p.id === draggingPinId ? { ...p, x: pt.x, y: pt.y } : p))
+      );
+      return;
+    }
+
+    if (bpDrawingRef.current.active && bpDrawingRef.current.strokeId) {
+      const sid = bpDrawingRef.current.strokeId;
+      setBpAnnotations((prev) => ({
+        ...prev,
+        [currentBpKey]: (prev[currentBpKey] || []).map((st) =>
+          st.id === sid ? { ...st, points: [...st.points, pt] } : st
+        ),
+      }));
+    }
+  };
+
+  const handleBpPointerUp = () => {
+    if (draggingPinId) setDraggingPinId(null);
+    bpDrawingRef.current = { active: false, strokeId: null };
+  };
+
   const renderBlueprints = () => {
     const bpKind = getBpFileKind(currentBp);
     const isImage = bpKind === 'image';
+    const isPdf = bpKind === 'pdf';
+    const canAnnotate = isImage || (isPdf && !!pdfPageDataUrl);
+    const displaySrc = isPdf ? pdfPageDataUrl : currentBp?.url || '';
 
     return (
       <div className="space-y-4">
@@ -2716,7 +2899,7 @@ export default function App() {
           <div>
             <h1 className="text-2xl font-extrabold text-slate-900">Blueprints</h1>
             <p className="text-xs text-slate-500">
-              {currentProject?.name} • Images, PDF, AutoCAD (.dwg / .dxf) &amp; BIM plans
+              {currentProject?.name} • Multi-page PDF, Apple Pencil drawing, highlighter, eraser, note pins &amp; photos
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -2740,7 +2923,8 @@ export default function App() {
                   };
                   setBlueprints((prev) => [newBp, ...prev]);
                   setSelectedBpId(newBp.id);
-                  setAddPinMode(false);
+                  setBpPage(1);
+                  setActivePinId(null);
                   showToast(`Blueprint "${file.name}" uploaded!`);
                 };
                 reader.readAsDataURL(file);
@@ -2749,23 +2933,23 @@ export default function App() {
             />
             <button
               onClick={() => bpUploadRef.current?.click()}
-              className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-xs font-bold px-3 py-2 rounded-xl cursor-pointer"
+              className="inline-flex items-center gap-1.5 bg-[#335DFF] text-white text-xs font-bold px-3 py-2 rounded-xl cursor-pointer"
             >
               <Upload size={14} /> Upload Plan (PDF / CAD / Img)
             </button>
-            <button
-              onClick={() => setAddPinMode((v) => !v)}
-              disabled={!currentBp || !isImage}
-              title={isImage ? 'Drop pin on image plan' : 'Pins are available on image blueprints'}
-              className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl cursor-pointer disabled:opacity-50 ${
-                addPinMode ? 'bg-amber-500 text-slate-950' : 'bg-[#335DFF] text-white'
-              }`}
-            >
-              <MapPin size={14} /> {addPinMode ? 'Tap plan to drop pin' : 'Add Pin'}
-            </button>
+            {currentBp && (
+              <a
+                href={currentBp.url}
+                download={currentBp.name}
+                className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-xs font-bold px-3 py-2 rounded-xl text-slate-800 hover:bg-slate-50"
+              >
+                <Download size={14} /> Download
+              </a>
+            )}
           </div>
         </div>
 
+        {/* Blueprint File Selector */}
         <div className="flex flex-wrap items-center gap-2">
           {blueprints.map((bp) => {
             const kind = getBpFileKind(bp);
@@ -2774,7 +2958,8 @@ export default function App() {
                 key={bp.id}
                 onClick={() => {
                   setSelectedBpId(bp.id);
-                  setAddPinMode(false);
+                  setBpPage(1);
+                  setActivePinId(null);
                 }}
                 className={`text-xs font-bold px-3 py-1.5 rounded-lg border cursor-pointer inline-flex items-center gap-1.5 ${
                   currentBp?.id === bp.id ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-200 text-slate-700'
@@ -2787,91 +2972,489 @@ export default function App() {
               </button>
             );
           })}
-          {currentBp && isImage && (
-            <div className="ml-auto flex items-center gap-1">
-              <button onClick={() => setBpZoom((z) => Math.max(0.6, +(z - 0.2).toFixed(1)))} className="p-1.5 bg-white border rounded-lg cursor-pointer"><ZoomOut size={14} /></button>
-              <span className="text-xs font-bold px-2">{Math.round(bpZoom * 100)}%</span>
-              <button onClick={() => setBpZoom((z) => Math.min(2, +(z + 0.2).toFixed(1)))} className="p-1.5 bg-white border rounded-lg cursor-pointer"><ZoomIn size={14} /></button>
-            </div>
-          )}
-          {currentBp && !isImage && (
-            <a
-              href={currentBp.url}
-              download={currentBp.name}
-              className="ml-auto inline-flex items-center gap-1.5 bg-white border border-slate-300 text-xs font-bold px-3 py-1.5 rounded-lg text-slate-800 hover:bg-slate-50"
-            >
-              <Download size={14} /> Download File
-            </a>
-          )}
         </div>
+
+        {/* Annotation Toolbar (for Images & PDF pages) */}
+        {currentBp && (isImage || isPdf) && (
+          <div className="bg-white border border-slate-200 rounded-xl p-2.5 flex flex-wrap items-center gap-2 shadow-sm">
+            <div className="flex flex-wrap items-center gap-1">
+              {[
+                { id: 'select', label: 'Move / Select' },
+                { id: 'pin', label: 'Note Pin' },
+                { id: 'pen', label: 'Pen' },
+                { id: 'highlighter', label: 'Highlighter' },
+                { id: 'eraser', label: 'Eraser' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setBpTool(t.id)}
+                  className={`text-xs font-bold px-3 py-1.5 rounded-lg border cursor-pointer ${
+                    bpTool === t.id
+                      ? 'bg-[#335DFF] text-white border-[#335DFF]'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {bpTool === 'pen' && (
+              <div className="flex flex-wrap items-center gap-2 pl-2 border-l border-slate-200">
+                <div className="flex items-center gap-1">
+                  {['#EF4444', '#F97316', '#FACC15', '#10B981', '#335DFF', '#8B5CF6', '#EC4899', '#0F172A'].map((c) => (
+                    <button
+                      key={c}
+                      onClick={() => setBpColor(c)}
+                      style={{ backgroundColor: c }}
+                      className={`w-5 h-5 rounded-full cursor-pointer border-2 ${
+                        bpColor === c ? 'border-slate-900 scale-110' : 'border-white'
+                      }`}
+                    />
+                  ))}
+                  <label
+                    title="Pick any custom color"
+                    className="w-5 h-5 rounded-full border-2 border-dashed border-slate-400 flex items-center justify-center text-[11px] font-bold text-slate-600 cursor-pointer hover:border-slate-900 relative overflow-hidden"
+                  >
+                    +
+                    <input
+                      type="color"
+                      value={bpColor}
+                      onChange={(e) => setBpColor(e.target.value)}
+                      className="absolute inset-0 opacity-0 cursor-pointer"
+                    />
+                  </label>
+                </div>
+                <label className="flex items-center gap-1 text-[10px] font-bold text-slate-600">
+                  Size {bpStrokeWidth}px
+                  <input
+                    type="range"
+                    min={1}
+                    max={14}
+                    value={bpStrokeWidth}
+                    onChange={(e) => setBpStrokeWidth(Number(e.target.value))}
+                    className="w-16 accent-[#335DFF] cursor-pointer"
+                  />
+                </label>
+                <label className="flex items-center gap-1 text-[10px] font-bold text-slate-600">
+                  Opacity {Math.round(bpPenOpacity * 100)}%
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={bpPenOpacity}
+                    onChange={(e) => setBpPenOpacity(Number(e.target.value))}
+                    className="w-16 accent-[#335DFF] cursor-pointer"
+                  />
+                </label>
+              </div>
+            )}
+
+            {bpTool === 'highlighter' && (
+              <div className="flex flex-wrap items-center gap-2 pl-2 border-l border-slate-200">
+                <div className="flex items-center gap-1">
+                  {['#FACC15', '#FB923C', '#EF4444', '#4ADE80', '#38BDF8', '#A78BFA', '#F472B6'].map((c) => (
+                    <button
+                      key={c}
+                      onClick={() => setBpHighlightColor(c)}
+                      style={{ backgroundColor: c }}
+                      className={`w-5 h-5 rounded-full cursor-pointer border-2 ${
+                        bpHighlightColor === c ? 'border-slate-900 scale-110' : 'border-white'
+                      }`}
+                    />
+                  ))}
+                  <label
+                    title="Pick any custom highlighter color"
+                    className="w-5 h-5 rounded-full border-2 border-dashed border-slate-400 flex items-center justify-center text-[11px] font-bold text-slate-600 cursor-pointer hover:border-slate-900 relative overflow-hidden"
+                  >
+                    +
+                    <input
+                      type="color"
+                      value={bpHighlightColor}
+                      onChange={(e) => setBpHighlightColor(e.target.value)}
+                      className="absolute inset-0 opacity-0 cursor-pointer"
+                    />
+                  </label>
+                </div>
+                <label className="flex items-center gap-1 text-[10px] font-bold text-slate-600">
+                  Size {bpHighlightWidth}px
+                  <input
+                    type="range"
+                    min={8}
+                    max={40}
+                    value={bpHighlightWidth}
+                    onChange={(e) => setBpHighlightWidth(Number(e.target.value))}
+                    className="w-16 accent-[#335DFF] cursor-pointer"
+                  />
+                </label>
+                <label className="flex items-center gap-1 text-[10px] font-bold text-slate-600">
+                  Opacity {Math.round(bpHighlightOpacity * 100)}%
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={0.85}
+                    step={0.05}
+                    value={bpHighlightOpacity}
+                    onChange={(e) => setBpHighlightOpacity(Number(e.target.value))}
+                    className="w-16 accent-[#335DFF] cursor-pointer"
+                  />
+                </label>
+              </div>
+            )}
+
+            {bpTool === 'eraser' && (
+              <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
+                <label className="flex items-center gap-1 text-[10px] font-bold text-slate-600">
+                  Eraser Size {bpEraserSize}px
+                  <input
+                    type="range"
+                    min={6}
+                    max={40}
+                    value={bpEraserSize}
+                    onChange={(e) => setBpEraserSize(Number(e.target.value))}
+                    className="w-20 accent-[#335DFF] cursor-pointer"
+                  />
+                </label>
+              </div>
+            )}
+
+            {bpTool === 'highlighter' && (
+              <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200">
+                {['#FACC15', '#4ADE80', '#F472B6', '#38BDF8'].map((c) => (
+                  <button
+                    key={c}
+                    onClick={() => setBpHighlightColor(c)}
+                    style={{ backgroundColor: c }}
+                    className={`w-5 h-5 rounded-full cursor-pointer border-2 ${
+                      bpHighlightColor === c ? 'border-slate-900 scale-110' : 'border-white'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
+
+            <button
+              onClick={() => setBpPencilOnly((v) => !v)}
+              title="Only Apple Pencil draws (ignore finger/palm)"
+              className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg border cursor-pointer ${
+                bpPencilOnly
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-slate-50 text-slate-600 border-slate-200'
+              }`}
+            >
+              {bpPencilOnly ? 'Pencil Only ✓' : 'Touch + Pencil'}
+            </button>
+
+            <div className="flex items-center gap-1 pl-2 border-l border-slate-200">
+              <button
+                onClick={() => {
+                  const list = bpAnnotations[currentBpKey] || [];
+                  if (list.length === 0) return;
+                  const last = list[list.length - 1];
+                  setBpRedoStack((prev) => ({
+                    ...prev,
+                    [currentBpKey]: [...(prev[currentBpKey] || []), last],
+                  }));
+                  setBpAnnotations((prev) => ({
+                    ...prev,
+                    [currentBpKey]: list.slice(0, -1),
+                  }));
+                }}
+                className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 cursor-pointer"
+              >
+                Undo
+              </button>
+              <button
+                onClick={() => {
+                  const stack = bpRedoStack[currentBpKey] || [];
+                  if (stack.length === 0) return;
+                  const restore = stack[stack.length - 1];
+                  setBpRedoStack((prev) => ({
+                    ...prev,
+                    [currentBpKey]: stack.slice(0, -1),
+                  }));
+                  setBpAnnotations((prev) => ({
+                    ...prev,
+                    [currentBpKey]: [...(prev[currentBpKey] || []), restore],
+                  }));
+                }}
+                className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 cursor-pointer"
+              >
+                Redo
+              </button>
+              <button
+                onClick={() => {
+                  setBpRedoStack((prev) => ({ ...prev, [currentBpKey]: [] }));
+                  setBpAnnotations((prev) => ({
+                    ...prev,
+                    [currentBpKey]: [],
+                  }));
+                }}
+                className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+              >
+                Clear Ink
+              </button>
+            </div>
+
+            {isPdf && (
+              <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200">
+                <button
+                  onClick={() => setBpPage((p) => Math.max(1, p - 1))}
+                  disabled={bpPage <= 1}
+                  className="px-2 py-1 text-xs font-bold bg-slate-100 rounded-lg disabled:opacity-40 cursor-pointer"
+                >
+                  ←
+                </button>
+                <span className="text-xs font-extrabold text-slate-800 whitespace-nowrap">
+                  Page {bpPage} / {bpTotalPages}
+                </span>
+                <button
+                  onClick={() => setBpPage((p) => Math.min(bpTotalPages, p + 1))}
+                  disabled={bpPage >= bpTotalPages}
+                  className="px-2 py-1 text-xs font-bold bg-slate-100 rounded-lg disabled:opacity-40 cursor-pointer"
+                >
+                  →
+                </button>
+              </div>
+            )}
+
+            <div className="ml-auto flex items-center gap-1">
+              <button onClick={() => setBpZoom((z) => Math.max(0.6, +(z - 0.2).toFixed(1)))} className="p-1.5 bg-slate-50 border rounded-lg cursor-pointer"><ZoomOut size={14} /></button>
+              <span className="text-xs font-bold px-1.5">{Math.round(bpZoom * 100)}%</span>
+              <button onClick={() => setBpZoom((z) => Math.min(2.2, +(z + 0.2).toFixed(1)))} className="p-1.5 bg-slate-50 border rounded-lg cursor-pointer"><ZoomIn size={14} /></button>
+            </div>
+          </div>
+        )}
 
         {!currentBp ? (
           <div className="bg-white border-2 border-dashed border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-500">
-            No blueprints uploaded for <b>{currentProject?.name}</b> yet. Click <b>Upload Plan</b> above to add Images, PDF or AutoCAD files.
-          </div>
-        ) : bpKind === 'pdf' ? (
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
-            <iframe
-              src={currentBp.url}
-              title={currentBp.name}
-              className="w-full h-[70vh] border-0"
-            />
+            No blueprints uploaded for <b>{currentProject?.name}</b> yet.
           </div>
         ) : bpKind === 'cad' || bpKind === 'other' ? (
           <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
-            <div className="mx-auto w-14 h-14 rounded-2xl bg-slate-100 text-slate-700 flex items-center justify-center">
-              <MapIcon size={28} />
-            </div>
-            <div>
-              <h3 className="text-base font-extrabold text-slate-900">{currentBp.name}</h3>
-              <p className="text-xs text-slate-500 mt-1">
-                {bpKind === 'cad'
-                  ? 'AutoCAD / BIM files (.dwg, .dxf, .rvt, .ifc) cannot be previewed directly inside the browser. Download it to open in AutoCAD or DWG Viewer, or upload a PDF/PNG export for live viewing & pins.'
-                  : 'This file type is stored with your job site. Download it to open on your device.'}
-              </p>
-              {currentBp.size > 0 && (
-                <p className="text-[11px] font-bold text-slate-400 mt-1">
-                  Size: {(currentBp.size / (1024 * 1024)).toFixed(2)} MB
-                </p>
-              )}
-            </div>
-            <div className="pt-2">
-              <a
-                href={currentBp.url}
-                download={currentBp.name}
-                className="inline-flex items-center gap-1.5 bg-[#335DFF] hover:bg-[#254CE6] text-white font-bold text-xs px-4 py-2.5 rounded-xl"
-              >
-                <Download size={14} /> Download {currentBp.name}
-              </a>
-            </div>
+            <h3 className="text-base font-extrabold text-slate-900">{currentBp.name}</h3>
+            <p className="text-xs text-slate-500">
+              AutoCAD / BIM files cannot be annotated directly in the browser. Download to open in AutoCAD or export as PDF/PNG to annotate here.
+            </p>
+            <a
+              href={currentBp.url}
+              download={currentBp.name}
+              className="inline-flex items-center gap-1.5 bg-[#335DFF] text-white font-bold text-xs px-4 py-2.5 rounded-xl"
+            >
+              <Download size={14} /> Download {currentBp.name}
+            </a>
+          </div>
+        ) : isPdf && pdfLoading ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center text-sm font-bold text-slate-600">
+            Rendering PDF page {bpPage}...
+          </div>
+        ) : !canAnnotate ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-500">
+            Could not preview this PDF page. You can still download the file above.
           </div>
         ) : (
-          <div className="bg-slate-900 rounded-2xl overflow-auto border border-slate-700 p-2 max-h-[65vh]">
+          <div className="bg-slate-900 rounded-2xl overflow-auto border border-slate-700 p-2 max-h-[70vh]">
             <div
-              className="relative inline-block origin-top-left cursor-crosshair"
+              ref={bpStageRef}
+              className={`relative inline-block origin-top-left select-none ${
+                bpTool === 'pen' || bpTool === 'highlighter' || bpTool === 'pin'
+                  ? 'cursor-crosshair touch-none'
+                  : 'cursor-default'
+              }`}
               style={{ transform: `scale(${bpZoom})` }}
-              onClick={(e) => {
-                if (!addPinMode) return;
-                const rect = e.currentTarget.getBoundingClientRect();
-                const x = ((e.clientX - rect.left) / rect.width) * 100;
-                const y = ((e.clientY - rect.top) / rect.height) * 100;
-                const label = `Pin #${bpPins.length + 1}`;
-                setPins((prev) => [...prev, { id: genId('pin'), projectId: selectedProjectId, bpId: currentBp.id, x, y, label }]);
-                setAddPinMode(false);
-                showToast('Pin added!');
-              }}
+              onPointerDown={handleBpPointerDown}
+              onPointerMove={handleBpPointerMove}
+              onPointerUp={handleBpPointerUp}
+              onPointerLeave={handleBpPointerUp}
             >
-              <img src={currentBp.url} alt={currentBp.name} className="max-w-full rounded-lg block" />
+              <img src={displaySrc} alt={currentBp.name} draggable={false} className="max-w-full rounded-lg block" />
+
+              {/* Vector Ink Layer (Pen & Highlighter) */}
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                className="absolute inset-0 w-full h-full pointer-events-none"
+              >
+                {currentStrokes.map((st) => {
+                  const d = st.points
+                    .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`)
+                    .join(' ');
+                  return (
+                    <path
+                      key={st.id}
+                      d={d}
+                      fill="none"
+                      stroke={st.color}
+                      strokeWidth={st.width / 10}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeOpacity={st.opacity}
+                      style={{ pointerEvents: bpTool === 'eraser' ? 'stroke' : 'none', cursor: bpTool === 'eraser' ? 'pointer' : 'default' }}
+                      onClick={(e) => {
+                        if (bpTool !== 'eraser') return;
+                        e.stopPropagation();
+                        setBpAnnotations((prev) => ({
+                          ...prev,
+                          [currentBpKey]: (prev[currentBpKey] || []).filter((x) => x.id !== st.id),
+                        }));
+                      }}
+                    />
+                  );
+                })}
+              </svg>
+
+              {/* Note & Photo Pins Layer */}
               {bpPins.map((p) => (
                 <div
                   key={p.id}
                   style={{ left: `${p.x}%`, top: `${p.y}%` }}
-                  className="absolute -translate-x-1/2 -translate-y-full flex flex-col items-center"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    if (bpTool === 'select') {
+                      setDraggingPinId(p.id);
+                    }
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (bpTool === 'eraser') {
+                      setPins((prev) => prev.filter((x) => x.id !== p.id));
+                      if (activePinId === p.id) setActivePinId(null);
+                      return;
+                    }
+                    setActivePinId(p.id);
+                  }}
+                  className="absolute -translate-x-1/2 -translate-y-full flex flex-col items-center cursor-pointer z-10"
                 >
-                  <span className="bg-[#335DFF] text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow">{p.label}</span>
-                  <MapPin size={18} className="text-amber-400 fill-amber-400" />
+                  <span className="bg-[#335DFF] text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow whitespace-nowrap flex items-center gap-1">
+                    {p.label}
+                    {p.photos?.length > 0 && <span className="text-amber-300">({p.photos.length} 📷)</span>}
+                  </span>
+                  <MapPin size={20} className="text-amber-400 fill-amber-400 drop-shadow" />
                 </div>
               ))}
+            </div>
+          </div>
+        )}
+
+        {/* Active Pin Note & Photos Modal */}
+        {activePin && (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-3">
+            <div className="bg-white w-full max-w-md max-h-[90vh] rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+              <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
+                <h3 className="font-bold">Blueprint Pin Note</h3>
+                <button onClick={() => setActivePinId(null)} className="cursor-pointer"><X size={18} /></button>
+              </div>
+              <div className="p-5 space-y-3 text-xs overflow-y-auto">
+                <div>
+                  <label className="block font-bold text-slate-600 mb-1">Pin Title</label>
+                  <input
+                    value={activePin.label || ''}
+                    onChange={(e) =>
+                      setPins((prev) =>
+                        prev.map((x) => (x.id === activePin.id ? { ...x, label: e.target.value } : x))
+                      )
+                    }
+                    className="w-full px-3 py-2 border rounded-xl font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-600 mb-1">Annotation / Note</label>
+                  <textarea
+                    rows={4}
+                    value={activePin.note || ''}
+                    onChange={(e) =>
+                      setPins((prev) =>
+                        prev.map((x) => (x.id === activePin.id ? { ...x, note: e.target.value } : x))
+                      )
+                    }
+                    placeholder="Write details, measurements, RFI notes..."
+                    className="w-full px-3 py-2 border rounded-xl"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="font-bold text-slate-600">Photos ({activePin.photos?.length || 0})</label>
+                    <input
+                      ref={bpPinPhotoRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          setPins((prev) =>
+                            prev.map((x) =>
+                              x.id === activePin.id
+                                ? { ...x, photos: [...(x.photos || []), { id: genId('ph'), url: reader.result }] }
+                                : x
+                            )
+                          );
+                          showToast('Photo attached to pin!');
+                        };
+                        reader.readAsDataURL(file);
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => bpPinPhotoRef.current?.click()}
+                      className="inline-flex items-center gap-1 bg-slate-900 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer"
+                    >
+                      <Upload size={12} /> Add Photo
+                    </button>
+                  </div>
+                  {(activePin.photos || []).length > 0 && (
+                    <div className="grid grid-cols-2 gap-2">
+                      {activePin.photos.map((ph) => (
+                        <div key={ph.id} className="relative group rounded-lg overflow-hidden border">
+                          <img src={ph.url} alt="Pin attachment" className="w-full h-28 object-cover" />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPins((prev) =>
+                                prev.map((x) =>
+                                  x.id === activePin.id
+                                    ? { ...x, photos: x.photos.filter((p) => p.id !== ph.id) }
+                                    : x
+                                )
+                              )
+                            }
+                            className="absolute top-1 right-1 bg-slate-900/80 text-white p-1 rounded-full cursor-pointer"
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPins((prev) => prev.filter((x) => x.id !== activePin.id));
+                      setActivePinId(null);
+                      showToast('Pin deleted');
+                    }}
+                    className="text-red-600 font-bold cursor-pointer"
+                  >
+                    Delete Pin
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActivePinId(null)}
+                    className="px-4 py-2 bg-[#335DFF] text-white font-bold rounded-xl cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         )}

@@ -1025,6 +1025,7 @@ export default function App() {
   const [bpRedoStack, setBpRedoStack] = useState({});
   const [bpPage, setBpPage] = useState(1);
   const [bpTotalPages, setBpTotalPages] = useState(1);
+  const [bpHideInk, setBpHideInk] = useState(false);
   const [pdfPages, setPdfPages] = useState([]); // Array of rendered page data URLs (GoodNotes cascade)
   const [pdfLoading, setPdfLoading] = useState(false);
   const [bpAnnotations, setBpAnnotations] = useState(() => readLocal('vision_drywall_ipad_bp_annotations_v1', {}));
@@ -2099,6 +2100,27 @@ export default function App() {
       showToast(`Ink cleared on page ${bpPage}!`);
     };
 
+    const goToPage = (targetPage) => {
+      const clamped = Math.max(1, Math.min(bpTotalPages, targetPage));
+      setBpPage(clamped);
+      const el = document.getElementById(`bp-page-${activeBp?.id}-${clamped}`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+
+    const handleDeleteBlueprint = (bpId, e) => {
+      e.stopPropagation();
+      setBlueprints((prev) => {
+        const next = prev.filter((b) => b.id !== bpId);
+        if (selectedBpId === bpId) {
+          setSelectedBpId(next[0]?.id || '');
+          setBpPage(1);
+        }
+        return next;
+      });
+      setPins((prev) => prev.filter((p) => p.bpId !== bpId));
+      showToast('Blueprint deleted!');
+    };
+
     const handlePageClick = (e, pageNum) => {
       if (!activeBp || bpTool !== 'pin') return;
       const rect = e.currentTarget.getBoundingClientRect();
@@ -2169,21 +2191,29 @@ export default function App() {
 
         <div className="flex flex-wrap items-center gap-2">
           {blueprints.map((bp) => (
-            <button
+            <div
               key={bp.id}
               onClick={() => {
                 setSelectedBpId(bp.id);
                 setBpPage(1);
                 setBpZoom(1);
               }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
                 activeBp?.id === bp.id
                   ? 'bg-[#0F172A] text-white border-[#0F172A]'
                   : 'bg-white text-slate-700 border-slate-200'
               }`}
             >
-              {bp.name}
-            </button>
+              <span>{bp.name}</span>
+              <button
+                type="button"
+                title="Delete blueprint"
+                onClick={(e) => handleDeleteBlueprint(bp.id, e)}
+                className="p-0.5 rounded hover:bg-red-500/20 hover:text-red-400 cursor-pointer"
+              >
+                <X size={12} />
+              </button>
+            </div>
           ))}
         </div>
 
@@ -2220,22 +2250,31 @@ export default function App() {
             <div className="h-5 w-px bg-slate-200 mx-1" />
             <button onClick={handleUndo} className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 cursor-pointer">Undo</button>
             <button onClick={handleRedo} className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 cursor-pointer">Redo</button>
-            <button onClick={handleClearInk} className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-red-50 hover:text-red-600 cursor-pointer">Clear Ink</button>
+            <button
+              onClick={() => setBpHideInk((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                bpHideInk ? 'bg-amber-500 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              }`}
+            >
+              {bpHideInk ? 'Show Ink' : 'Hide Ink'}
+            </button>
           </div>
 
           <div className="flex items-center gap-2">
             <div className="flex items-center gap-1 border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold bg-slate-50">
               <button
-                onClick={() => setBpPage((p) => Math.max(1, p - 1))}
-                className="px-1.5 py-0.5 rounded hover:bg-slate-200 cursor-pointer"
+                onClick={() => goToPage(bpPage - 1)}
+                disabled={bpPage <= 1}
+                className="px-1.5 py-0.5 rounded hover:bg-slate-200 disabled:opacity-40 cursor-pointer"
                 title="Previous Page"
               >
                 ←
               </button>
-              <span className="min-w-[68px] text-center">Page {bpPage}</span>
+              <span className="min-w-[82px] text-center">Page {bpPage} / {bpTotalPages}</span>
               <button
-                onClick={() => setBpPage((p) => p + 1)}
-                className="px-1.5 py-0.5 rounded hover:bg-slate-200 cursor-pointer"
+                onClick={() => goToPage(bpPage + 1)}
+                disabled={bpPage >= bpTotalPages}
+                className="px-1.5 py-0.5 rounded hover:bg-slate-200 disabled:opacity-40 cursor-pointer"
                 title="Next Page"
               >
                 →
@@ -2305,6 +2344,7 @@ export default function App() {
                 return (
                   <div
                     key={pKey}
+                    id={`bp-page-${activeBp.id}-${pg.pageNum}`}
                     onClick={(e) => handlePageClick(e, pg.pageNum)}
                     onPointerDown={(e) => handlePagePointerDown(e, pg.pageNum)}
                     onPointerMove={(e) => handlePagePointerMove(e, pg.pageNum)}
@@ -2322,24 +2362,26 @@ export default function App() {
                     <img src={pg.url} alt={`${activeBp.name} - Page ${pg.pageNum}`} className="w-full h-auto block select-none pointer-events-none" draggable={false} />
 
                     {/* SVG Annotation Layer per page */}
-                    <svg
-                      viewBox="0 0 1000 600"
-                      preserveAspectRatio="none"
-                      className="absolute inset-0 w-full h-full pointer-events-none"
-                    >
-                      {pageStrokes.map((s) => (
-                        <polyline
-                          key={s.id}
-                          fill="none"
-                          stroke={s.color}
-                          strokeWidth={s.width}
-                          strokeOpacity={s.opacity}
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          points={s.points.map((p) => `${p.x},${p.y}`).join(' ')}
-                        />
-                      ))}
-                    </svg>
+                    {!bpHideInk && (
+                      <svg
+                        viewBox="0 0 1000 600"
+                        preserveAspectRatio="none"
+                        className="absolute inset-0 w-full h-full pointer-events-none"
+                      >
+                        {pageStrokes.map((s) => (
+                          <polyline
+                            key={s.id}
+                            fill="none"
+                            stroke={s.color}
+                            strokeWidth={s.width}
+                            strokeOpacity={s.opacity}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            points={s.points.map((p) => `${p.x},${p.y}`).join(' ')}
+                          />
+                        ))}
+                      </svg>
+                    )}
 
                     {/* Pins Layer per page */}
                     {pagePins.map((pin) => {

@@ -66,7 +66,7 @@ function VisionDrywallLogo({ size = 34 }) {
 // ============================================================================
 // FIREBASE CLOUD CONFIG (Paste your free Firebase project keys here)
 // Leave apiKey empty to keep running in localStorage fallback mode
-// ============================================================================const MANUAL_FIREBASE_CONFIG = {
+// ============================================================================
 const MANUAL_FIREBASE_CONFIG = {
 apiKey: "AIzaSy...",
 authDomain: "vision-drywall-81a86.firebaseapp.com",
@@ -1721,75 +1721,75 @@ export default function App() {
         {/* Report Metadata */}
         <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
           <h2 className="text-sm font-extrabold text-slate-900">Report Details</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            <div>
-              <label className="block font-bold text-slate-500 mb-1">Report #</label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs items-end">
+            <div className="min-w-0">
+              <label className="block font-bold text-slate-500 mb-1 truncate">Report #</label>
               <input
                 value={meta.reportNo || ''}
                 onChange={(e) => updateMeta('reportNo', e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
+                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50"
               />
             </div>
-            <div>
-              <label className="block font-bold text-slate-500 mb-1">Report Date</label>
+            <div className="min-w-0">
+              <label className="block font-bold text-slate-500 mb-1 truncate">Report Date</label>
               <input
                 type="date"
                 value={meta.reportDate || ''}
                 onChange={(e) => updateMeta('reportDate', e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
+                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50 appearance-none"
               />
             </div>
-            <div>
-              <label className="block font-bold text-slate-500 mb-1">Active Floors</label>
+            <div className="min-w-0">
+              <label className="block font-bold text-slate-500 mb-1 truncate">Active Floors</label>
               <input
                 value={meta.activeFloors || ''}
                 onChange={(e) => updateMeta('activeFloors', e.target.value)}
                 placeholder="e.g. Levels 14–18"
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
+                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50"
               />
             </div>
-            <div>
-              <label className="block font-bold text-slate-500 mb-1">Temp / Humidity</label>
+            <div className="min-w-0">
+              <label className="block font-bold text-slate-500 mb-1 truncate">Temp / Humidity</label>
               <input
                 value={meta.tempRh || ''}
                 onChange={(e) => updateMeta('tempRh', e.target.value)}
                 placeholder="e.g. 19°C / 42% RH"
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
+                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50"
               />
             </div>
-            <div>
-              <label className="block font-bold text-slate-500 mb-1">General Contractor</label>
+            <div className="min-w-0">
+              <label className="block font-bold text-slate-500 mb-1 truncate">General Contractor</label>
               <input
                 value={meta.contractor || ''}
                 onChange={(e) => updateMeta('contractor', e.target.value)}
                 placeholder="GC name"
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
+                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50"
               />
             </div>
-            <div>
-              <label className="block font-bold text-slate-500 mb-1">Prepared By</label>
+            <div className="min-w-0">
+              <label className="block font-bold text-slate-500 mb-1 truncate">Prepared By</label>
               <input
                 value={meta.preparedBy || ''}
                 onChange={(e) => updateMeta('preparedBy', e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
+                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50"
               />
             </div>
-            <div>
-              <label className="block font-bold text-slate-500 mb-1">Expected Completion</label>
+            <div className="min-w-0">
+              <label className="block font-bold text-slate-500 mb-1 truncate">Expected Completion</label>
               <input
                 type="date"
                 value={meta.expectedDate || ''}
                 onChange={(e) => updateMeta('expectedDate', e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
+                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50 appearance-none"
               />
             </div>
-            <div>
-              <label className="block font-bold text-slate-500 mb-1">Hoist / Access</label>
+            <div className="min-w-0">
+              <label className="block font-bold text-slate-500 mb-1 truncate">Hoist / Access</label>
               <input
                 value={meta.hoist || ''}
                 onChange={(e) => updateMeta('hoist', e.target.value)}
                 placeholder="e.g. North Hoist"
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
+                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50"
               />
             </div>
           </div>
@@ -1797,21 +1797,21 @@ export default function App() {
 
         {/* Floor-by-Floor Status Matrix */}
         <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-extrabold text-slate-900">Floor-by-Floor Matrix</h2>
-              <p className="text-[11px] text-slate-500">Tap any status button to cycle: Not Started → In Progress → Awaiting QC → Complete</p>
+              <p className="text-[11px] text-slate-500">Tap any status pill to cycle: Not Started → In Progress → Awaiting QC → Complete</p>
             </div>
             <div className="flex items-center gap-2 print:hidden">
               <input
                 value={newFloorName}
                 onChange={(e) => setNewFloorName(e.target.value)}
                 placeholder="New floor (e.g. Level 19)"
-                className="text-xs px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50"
+                className="text-xs px-3 py-1.5 border border-slate-200 rounded-xl bg-white"
               />
               <button
                 onClick={addFloor}
-                className="bg-[#335DFF] text-white text-xs font-bold px-3.5 py-1.5 rounded-xl cursor-pointer"
+                className="bg-[#335DFF] text-white text-xs font-bold px-3.5 py-1.5 rounded-xl cursor-pointer whitespace-nowrap"
               >
                 + Add Floor
               </button>
@@ -1819,26 +1819,26 @@ export default function App() {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+            <table className="w-full text-xs text-left border-collapse">
+              <thead className="bg-white border-b border-slate-200 text-slate-500 uppercase text-[10px] tracking-wide">
                 <tr>
-                  <th className="py-3 px-4">Floor / Photo Ref</th>
+                  <th className="py-3 px-4 sticky left-0 bg-white z-10 min-w-[140px]">Floor / Photo Ref</th>
                   {JOB_PROGRESS_STAGES.map((st) => (
-                    <th key={st.key} className="py-3 px-2.5 text-center min-w-[125px]">{st.label}</th>
+                    <th key={st.key} className="py-3 px-2.5 text-center min-w-[130px]">{st.label}</th>
                   ))}
-                  <th className="py-3 px-3 text-center print:hidden">Del</th>
+                  <th className="py-3 px-3 text-center w-12 print:hidden">Del</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {floors.map((fl) => (
-                  <tr key={fl.id} className="align-top">
-                    <td className="py-3 px-4 whitespace-nowrap space-y-1">
+                  <tr key={fl.id} className="align-middle hover:bg-slate-50/70">
+                    <td className="py-3 px-4 sticky left-0 bg-white z-10 whitespace-nowrap space-y-1 border-r border-slate-100">
                       <p className="font-extrabold text-slate-900">{fl.name}</p>
                       <input
                         value={fl.photoRef || ''}
                         onChange={(e) => updateFloorPhotoRef(fl.id, e.target.value)}
                         placeholder="Photo ref..."
-                        className="w-24 text-[10px] px-2 py-0.5 border border-slate-200 rounded bg-slate-50 text-slate-600"
+                        className="w-28 text-[10px] px-2 py-1 border border-slate-200 rounded-md bg-slate-50 text-slate-600"
                       />
                     </td>
                     {JOB_PROGRESS_STAGES.map((st) => {
@@ -1846,10 +1846,10 @@ export default function App() {
                       const note = fl.cells?.[st.key]?.note || '';
                       const metaStyle = JP_STATUS_META[code] || JP_STATUS_META.NS;
                       return (
-                        <td key={st.key} className="py-2 px-2 text-center space-y-1">
+                        <td key={st.key} className="py-2.5 px-2 text-center space-y-1.5">
                           <button
                             onClick={() => cycleStatus(fl.id, st.key)}
-                            className={`w-full py-1.5 px-2 rounded-lg border font-bold text-[10px] cursor-pointer ${metaStyle.cls}`}
+                            className={`w-full py-1.5 px-2 rounded-lg border font-bold text-[10px] cursor-pointer transition ${metaStyle.cls}`}
                           >
                             {metaStyle.label}
                           </button>
@@ -1857,7 +1857,7 @@ export default function App() {
                             value={note}
                             onChange={(e) => updateCellNote(fl.id, st.key, e.target.value)}
                             placeholder="Note..."
-                            className="w-full text-[10px] px-1.5 py-0.5 border border-slate-100 rounded bg-slate-50 text-slate-600 text-center"
+                            className="w-full text-[10px] px-2 py-1 border border-slate-200 rounded-md bg-slate-50 text-slate-600 text-center"
                           />
                         </td>
                       );
@@ -1865,7 +1865,7 @@ export default function App() {
                     <td className="py-3 px-3 text-center print:hidden">
                       <button
                         onClick={() => removeFloor(fl.id)}
-                        className="text-slate-400 hover:text-red-600 cursor-pointer"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
                       >
                         <Trash2 size={14} />
                       </button>
@@ -2843,10 +2843,22 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1 border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold">
-              <button onClick={() => setBpPage((p) => Math.max(1, p - 1))} className="px-1 cursor-pointer">←</button>
-              <span>Page {bpPage} / {bpTotalPages}</span>
-              <button onClick={() => setBpPage((p) => p + 1)} className="px-1 cursor-pointer">→</button>
+            <div className="flex items-center gap-1 border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold bg-slate-50">
+              <button
+                onClick={() => setBpPage((p) => Math.max(1, p - 1))}
+                className="px-1.5 py-0.5 rounded hover:bg-slate-200 cursor-pointer"
+                title="Previous Page"
+              >
+                ←
+              </button>
+              <span className="min-w-[68px] text-center">Page {bpPage}</span>
+              <button
+                onClick={() => setBpPage((p) => p + 1)}
+                className="px-1.5 py-0.5 rounded hover:bg-slate-200 cursor-pointer"
+                title="Next Page"
+              >
+                →
+              </button>
             </div>
             <button
               onClick={() => setBpZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))}
@@ -2918,7 +2930,12 @@ export default function App() {
               }}
             >
               {activeBp.url?.startsWith('data:application/pdf') ? (
-                <iframe src={activeBp.url} title={activeBp.name} className="w-full h-[65vh] bg-white rounded-xl pointer-events-none" />
+                <iframe
+                  key={`${activeBp.id}-p${bpPage}`}
+                  src={`${activeBp.url}#page=${bpPage}&view=FitH`}
+                  title={`${activeBp.name} - Page ${bpPage}`}
+                  className="w-full h-[65vh] bg-white rounded-xl"
+                />
               ) : (
                 <img src={activeBp.url} alt={activeBp.name} className="w-full h-auto rounded-xl select-none" draggable={false} />
               )}

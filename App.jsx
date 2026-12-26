@@ -1025,7 +1025,7 @@ export default function App() {
   const [bpRedoStack, setBpRedoStack] = useState({});
   const [bpPage, setBpPage] = useState(1);
   const [bpTotalPages, setBpTotalPages] = useState(1);
-  const [pdfPageDataUrl, setPdfPageDataUrl] = useState('');
+  const [pdfPages, setPdfPages] = useState([]); // Array of rendered page data URLs (GoodNotes cascade)
   const [pdfLoading, setPdfLoading] = useState(false);
   const [bpAnnotations, setBpAnnotations] = useState(() => readLocal('vision_drywall_ipad_bp_annotations_v1', {}));
   const [activePinId, setActivePinId] = useState(null);
@@ -1034,70 +1034,83 @@ export default function App() {
   const bpPinCameraRef = useRef(null);
   const bpPinPdfRef = useRef(null);
   const bpStageRef = useRef(null);
-  const bpDrawingRef = useRef({ active: false, strokeId: null });
+  const bpDrawingRef = useRef({ active: false, strokeId: null, pageKey: '' });
   const bpPinchRef = useRef({ active: false, startDist: 0, startZoom: 1 });
 
   useEffect(() => {
     writeLocal('vision_drywall_ipad_bp_annotations_v1', bpAnnotations);
   }, [bpAnnotations]);
 
-  // Job Progress Forms
-  const [newFloorName, setNewFloorName] = useState('');
-  const [newBlocker, setNewBlocker] = useState({ floor: '', issue: '', owner: '', targetDate: '', status: 'Open' });
+  // Load PDF.js from CDN and render ALL pages in a vertical cascade (GoodNotes style)
+  useEffect(() => {
+    const activeBp = blueprints.find((b) => b.id === selectedBpId) || blueprints[0] || null;
+    if (!activeBp || !activeBp.url?.startsWith('data:application/pdf')) {
+      setPdfPages([]);
+      setBpTotalPages(1);
+      setPdfLoading(false);
+      return;
+    }
 
-  const showToast = (msg, type = 'success') => {
-    setToast({ msg, type });
-    setTimeout(() => setToast((prev) => (prev && prev.msg === msg ? null : prev)), 3000);
-  };
+    let cancelled = false;
+    setPdfLoading(true);
+    setPdfPages([]);
 
-  const getStageColor = (stage) => {
-    const idx = categories.indexOf(stage);
-    return CATEGORY_COLORS[(idx >= 0 ? idx : 0) % CATEGORY_COLORS.length];
-  };
-
-  const logMaterialAction = (action, item, deltaStr = '') => {
-    setMaterialLogs((prev) => [
-      {
-        id: genId('log'),
-        projectId: selectedProjectId,
-        action,
-        type: item.type,
-        size: item.size || '',
-        location: item.location || '',
-        qty: deltaStr || item.quantity,
-        createdAt: new Date().toISOString(),
-      },
-      ...prev,
-    ]);
-  };
-
-  // Smart Material Catalog (scoped to current job site + known types across all sites)
-  const knownMaterialTypes = useMemo(() => {
-    const map = new Map();
-    allInventory.forEach((m) => {
-      if (m.type) map.set(normalizeKey(m.type), m.type.trim());
-    });
-    allTasks.forEach((t) => {
-      [...(t.materials || []), ...(t.leftoverMaterials || [])].forEach((m) => {
-        if (m.type) map.set(normalizeKey(m.type), m.type.trim());
+    const loadPdfJs = () =>
+      new Promise((resolve, reject) => {
+        if (window.pdfjsLib) return resolve(window.pdfjsLib);
+        const script = document.createElement('script');
+        script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+        script.onload = () => {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+            'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+          resolve(window.pdfjsLib);
+        };
+        script.onerror = reject;
+        document.head.appendChild(script);
       });
-    });
-    return Array.from(map.values()).sort();
-  }, [allInventory, allTasks]);
 
-  const getKnownSizesFor = (typeStr) => {
-    const key = normalizeKey(typeStr);
-    const set = new Set();
-    const scan = (m) => {
-      if (m.size && (!key || normalizeKey(m.type) === key)) set.add(m.size.trim());
+    const dataUrlToUint8 = (dataUrl) => {
+      const base64 = dataUrl.split(',')[1] || '';
+      const raw = atob(base64);
+      const arr = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+      return arr;
     };
-    allInventory.forEach(scan);
-    allTasks.forEach((t) => [...(t.materials || []), ...(t.leftoverMaterials || [])].forEach(scan));
-    return Array.from(set).sort();
-  };
 
-  // Stats
-  const stats = useMemo(() => {
+    (async () => {
+      try {
+        const pdfjsLib = await loadPdfJs();
+        const pdf = await pdfjsLib.getDocument({ data: dataUrlToUint8(activeBp.url) }).promise;
+        if (cancelled) return;
+        setBpTotalPages(pdf.numPages);
+        const rendered = [];
+        for (let p = 1; p <= pdf.numPages; p++) {
+          if (cancelled) return;
+          const page = await pdf.getPage(p);
+          const viewport = page.getViewport({ scale: 1.5 });
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          await page.render({ canvasContext: ctx, viewport }).promise;
+          rendered.push({ pageNum: p, url: canvas.toDataURL('image/jpeg', 0.88), width: viewport.width, height: viewport.height });
+          if (!cancelled) setPdfPages([...rendered]);
+        }
+      } catch (err) {
+        console.warn('PDF cascade render error:', err);
+        showToast('Could not render PDF pages in cascade', 'error');
+      } finally {
+        if (!cancelled) setPdfLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedBpId, blueprints]);
+
+  // Derived Task Stats & Filters
+  const taskStats = useMemo(() => {
     const total = tasks.length;
     const done = tasks.filter((t) => t.status === 'Completed').length;
     const inProg = tasks.filter((t) => t.status === 'In Progress').length;
@@ -1154,8 +1167,29 @@ export default function App() {
   );
 
   // ============================================================================
-  // HANDLERS: EMPLOYEES, TIMESHEET & DAMAGES
+  // HELPERS & ACTION HANDLERS
   // ============================================================================
+  const showToast = (msg, type = 'success') => {
+    setToast({ msg, type });
+    setTimeout(() => setToast(null), 2600);
+  };
+
+  const logMaterialAction = (action, mat) => {
+    setMaterialLogs((prev) => [
+      {
+        id: genId('log'),
+        projectId: selectedProjectId,
+        action,
+        type: mat.type,
+        size: mat.size || '',
+        location: mat.location || '',
+        qty: mat.quantity,
+        createdAt: new Date().toISOString(),
+      },
+      ...prev,
+    ]);
+  };
+
   const openNewEmployee = () => {
     setEditingEmp(null);
     setEmpForm({
@@ -1173,16 +1207,7 @@ export default function App() {
 
   const openEditEmployee = (emp) => {
     setEditingEmp(emp);
-    setEmpForm({
-      name: emp.name || '',
-      role: emp.role || 'Boardman',
-      phone: emp.phone || '',
-      company: emp.company || '',
-      address: emp.address || '',
-      payRate: emp.payRate || '',
-      paySchedule: emp.paySchedule || 'Bi-weekly (Friday)',
-      experience: emp.experience || '',
-    });
+    setEmpForm({ ...emp });
     setShowEmpModal(true);
   };
 
@@ -1195,13 +1220,26 @@ export default function App() {
       );
       showToast('Employee updated!');
     } else {
-      setEmployees((prev) => [
-        { id: genId('emp'), ...empForm, name: empForm.name.trim() },
-        ...prev,
-      ]);
+      setEmployees((prev) => [...prev, { id: genId('emp'), ...empForm, name: empForm.name.trim() }]);
       showToast('Employee added!');
     }
     setShowEmpModal(false);
+  };
+
+  const openNewTimesheet = () => {
+    setEditingTs(null);
+    setTsForm({
+      employeeName: employees[0]?.name || '',
+      date: new Date().toISOString().slice(0, 10),
+      period: '',
+      workDescription: '',
+      billingMode: 'sqft',
+      quantity: '',
+      rate: '',
+      status: 'Pending',
+      notes: '',
+    });
+    setShowTsModal(true);
   };
 
   const handleSaveTimesheet = (e) => {
@@ -1209,51 +1247,36 @@ export default function App() {
     const qty = parseFloat(tsForm.quantity) || 0;
     const rate = parseFloat(tsForm.rate) || 0;
     const total = Math.round(qty * rate * 100) / 100;
-    const entry = {
-      ...tsForm,
-      quantity: qty,
-      rate,
-      total,
-      projectId: selectedProjectId,
-    };
     if (editingTs) {
-      setTimesheets((prev) => prev.map((x) => (x.id === editingTs.id ? { ...x, ...entry } : x)));
+      setTimesheets((prev) =>
+        prev.map((x) => (x.id === editingTs.id ? { ...x, ...tsForm, quantity: qty, rate, total } : x))
+      );
       showToast('Timesheet updated!');
     } else {
-      setTimesheets((prev) => [{ id: genId('ts'), ...entry, createdAt: new Date().toISOString() }, ...prev]);
+      setTimesheets((prev) => [
+        { id: genId('ts'), projectId: selectedProjectId, ...tsForm, quantity: qty, rate, total, createdAt: new Date().toISOString() },
+        ...prev,
+      ]);
       showToast('Timesheet entry saved!');
     }
     setShowTsModal(false);
   };
 
-  const buildReceiptText = (ts) => {
-    const unit = getBillingMeta(ts.billingMode).unit;
-    return [
-      'VISION DRYWALL — PAYMENT RECEIPT',
-      `Project: ${currentProject?.name || 'Job Site'}`,
-      `Employee: ${ts.employeeName}`,
-      `Date: ${ts.date}${ts.period ? ` (${ts.period})` : ''}`,
-      `Work: ${ts.workDescription || '—'}`,
-      `Calculation: ${ts.quantity} ${unit} × $${Number(ts.rate).toFixed(2)}`,
-      `Total: $${Number(ts.total).toFixed(2)}`,
-      `Status: ${ts.status}`,
-    ].join('\n');
-  };
+  const buildReceiptText = (ts) =>
+    `VISION DRYWALL — PAYMENT RECEIPT\nProject: ${currentProject?.name || ''}\nEmployee: ${ts.employeeName}\nDate: ${ts.date}\nWork: ${ts.workDescription}\nCalculation: ${ts.quantity} ${getBillingMeta(ts.billingMode).unit} x $${Number(ts.rate).toFixed(2)}\nTotal: $${Number(ts.total).toFixed(2)}\nStatus: ${ts.status}`;
 
-  const handlePrintReceipt = () => {
-    window.print();
-  };
+  const handlePrintReceipt = () => window.print();
 
-  const nextDamageRefNo = () => {
+  const nextDamageRef = () => {
     const year = new Date().getFullYear();
-    const num = String(damages.length + 1).padStart(3, '0');
-    return `REF-${year}-${num}`;
+    const nextNum = String(damages.length + 1).padStart(3, '0');
+    return `REF-${year}-${nextNum}`;
   };
 
   const openNewDamage = () => {
     setEditingDamage(null);
     setDamageForm({
-      referenceNo: nextDamageRefNo(),
+      referenceNo: nextDamageRef(),
       title: '',
       location: '',
       date: new Date().toISOString().slice(0, 10),
@@ -1274,24 +1297,36 @@ export default function App() {
 
   const openEditDamage = (d) => {
     setEditingDamage(d);
-    setDamageForm({
-      referenceNo: d.referenceNo || d.id,
-      title: d.title || '',
-      location: d.location || '',
-      date: d.date || new Date().toISOString().slice(0, 10),
-      responsibleType: d.responsibleType || 'Other Trade',
-      responsibleName: d.responsibleName || '',
-      description: d.description || '',
-      billingMode: d.billingMode || 'sqft',
-      quantity: d.quantity || '',
-      rate: d.rate || '',
-      estimatedCost: d.estimatedCost || '',
-      status: d.status || 'Tracked',
-      paymentStatus: d.paymentStatus || 'Pending',
-      photos: d.photos || [],
-      files: d.files || [],
-    });
+    setDamageForm({ ...d, photos: d.photos || [], files: d.files || [] });
     setShowDamageModal(true);
+  };
+
+  const handleSaveDamage = (e) => {
+    e.preventDefault();
+    if (!damageForm.title.trim()) return;
+    const cost = parseFloat(damageForm.estimatedCost) || (parseFloat(damageForm.quantity) || 0) * (parseFloat(damageForm.rate) || 0);
+    if (editingDamage) {
+      setDamages((prev) =>
+        prev.map((x) => (x.id === editingDamage.id ? { ...x, ...damageForm, estimatedCost: cost } : x))
+      );
+      showToast('Damage report updated!');
+    } else {
+      const ref = damageForm.referenceNo || nextDamageRef();
+      setDamages((prev) => [
+        {
+          id: genId('dmg'),
+          projectId: selectedProjectId,
+          ...damageForm,
+          referenceNo: ref,
+          invoiceNo: ref,
+          estimatedCost: cost,
+          createdAt: new Date().toISOString(),
+        },
+        ...prev,
+      ]);
+      showToast(`Damage ${ref} logged!`);
+    }
+    setShowDamageModal(false);
   };
 
   const handleDamageFileUpload = (file, field) => {
@@ -1299,35 +1334,9 @@ export default function App() {
     const reader = new FileReader();
     reader.onload = () => {
       const item = { id: genId('att'), name: file.name, url: String(reader.result || '') };
-      setDamageForm((prev) => ({
-        ...prev,
-        [field]: [...(prev[field] || []), item],
-      }));
+      setDamageForm((prev) => ({ ...prev, [field]: [...(prev[field] || []), item] }));
     };
     reader.readAsDataURL(file);
-  };
-
-  const handleSaveDamage = (e) => {
-    e.preventDefault();
-    if (!damageForm.title.trim()) return;
-    const qty = parseFloat(damageForm.quantity) || 0;
-    const rate = parseFloat(damageForm.rate) || 0;
-    const computedCost = qty > 0 && rate > 0 ? (qty * rate).toFixed(2) : damageForm.estimatedCost;
-    const payload = {
-      ...damageForm,
-      title: damageForm.title.trim(),
-      referenceNo: damageForm.referenceNo || nextDamageRefNo(),
-      estimatedCost: computedCost,
-      projectId: selectedProjectId,
-    };
-    if (editingDamage) {
-      setDamages((prev) => prev.map((x) => (x.id === editingDamage.id ? { ...x, ...payload } : x)));
-      showToast('Damage report updated!');
-    } else {
-      setDamages((prev) => [{ id: genId('dmg'), ...payload, createdAt: new Date().toISOString() }, ...prev]);
-      showToast(`Damage logged (${payload.referenceNo})!`);
-    }
-    setShowDamageModal(false);
   };
 
   // ============================================================================
@@ -1338,56 +1347,48 @@ export default function App() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">Overview</h1>
-          <p className="text-xs text-slate-500">
-            {currentProject?.name} • Live field summary
-          </p>
+          <p className="text-xs text-slate-500">{currentProject?.name} • Live field summary</p>
         </div>
         <button
-          onClick={() => setActiveTab('tasks')}
+          onClick={() => {
+            setEditingTask(null);
+            setTaskForm({ title: '', stage: categories[0] || 'Layout', area: '', status: 'Ready to Start', priority: 'Medium', assignee: '', dueDate: '', notes: '', materials: [], leftoverMaterials: [] });
+            setShowTaskModal(true);
+          }}
           className="inline-flex items-center gap-1.5 bg-[#335DFF] text-white font-bold text-xs px-4 py-2.5 rounded-xl cursor-pointer"
         >
-          <Plus size={15} /> Go to Task Board
+          <Plus size={15} /> New Task
         </button>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
-          <p className="text-[11px] font-bold text-slate-500 uppercase">Total Tasks</p>
-          <p className="text-2xl font-extrabold text-slate-900 mt-1">{stats.total}</p>
-          <p className="text-[11px] text-emerald-600 font-bold mt-1">{stats.pct}% complete</p>
-        </div>
-        <div className="bg-white border border-amber-200 rounded-2xl p-4 shadow-sm">
-          <p className="text-[11px] font-bold text-amber-600 uppercase">Ready / In Prog</p>
-          <p className="text-2xl font-extrabold text-slate-900 mt-1">{stats.ready + stats.inProg}</p>
-          <p className="text-[11px] text-slate-500 font-bold mt-1">{stats.inProg} active now</p>
-        </div>
-        <div className="bg-white border border-blue-200 rounded-2xl p-4 shadow-sm">
-          <p className="text-[11px] font-bold text-[#335DFF] uppercase">Materials To Order</p>
-          <p className="text-2xl font-extrabold text-slate-900 mt-1">{toOrderCount}</p>
-          <p className="text-[11px] text-slate-500 font-bold mt-1">{inventory.length} total items</p>
-        </div>
-        <div className="bg-white border border-red-200 rounded-2xl p-4 shadow-sm">
-          <p className="text-[11px] font-bold text-red-600 uppercase">Damages Logged</p>
-          <p className="text-2xl font-extrabold text-slate-900 mt-1">{damages.length}</p>
-          <p className="text-[11px] text-slate-500 font-bold mt-1">{employees.length} crew members</p>
-        </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {[
+          { label: 'Total Tasks', value: taskStats.total, sub: `${taskStats.pct}% complete`, color: 'text-slate-900' },
+          { label: 'In Progress', value: taskStats.inProg, sub: `${taskStats.ready} ready to start`, color: 'text-[#335DFF]' },
+          { label: 'To Order', value: toOrderCount, sub: 'Materials pending PO', color: 'text-amber-600' },
+          { label: 'Damages', value: damages.length, sub: `$${damages.reduce((s, d) => s + (parseFloat(d.estimatedCost) || 0), 0).toFixed(0)} tracked`, color: 'text-red-600' },
+        ].map((kpi) => (
+          <div key={kpi.label} className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
+            <p className="text-[11px] font-bold uppercase text-slate-500">{kpi.label}</p>
+            <p className={`text-2xl font-extrabold mt-1 ${kpi.color}`}>{kpi.value}</p>
+            <p className="text-[11px] text-slate-400 mt-0.5">{kpi.sub}</p>
+          </div>
+        ))}
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm">
-        <h2 className="text-sm font-extrabold text-slate-900">Progress by Trade Category</h2>
-        <div className="space-y-2.5">
-          {stats.byStage.map((s) => (
-            <div key={s.stage} className="space-y-1">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+        <h2 className="text-sm font-extrabold text-slate-900">Progress by Stage</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {taskStats.byStage.map((st) => (
+            <div key={st.stage} className="border border-slate-200 rounded-xl p-3 space-y-1.5">
               <div className="flex justify-between text-xs font-bold">
-                <span className="text-slate-700">{s.stage}</span>
-                <span className="text-slate-500">{s.done}/{s.total} ({s.pct}%)</span>
+                <span>{st.stage}</span>
+                <span className="text-[#335DFF]">{st.pct}%</span>
               </div>
-              <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                <div
-                  className="h-full rounded-full transition-all"
-                  style={{ width: `${s.pct}%`, backgroundColor: getStageColor(s.stage) }}
-                />
+              <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                <div className="h-full bg-[#335DFF]" style={{ width: `${st.pct}%` }} />
               </div>
+              <p className="text-[11px] text-slate-500">{st.done} / {st.total} tasks completed</p>
             </div>
           ))}
         </div>
@@ -1403,25 +1404,12 @@ export default function App() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">Task Board</h1>
-          <p className="text-xs text-slate-500">
-            {currentProject?.name} • Manage tasks, crews &amp; material orders
-          </p>
+          <p className="text-xs text-slate-500">{currentProject?.name} • Manage tasks, crews &amp; material orders</p>
         </div>
         <button
           onClick={() => {
             setEditingTask(null);
-            setTaskForm({
-              title: '',
-              stage: categories[0] || DEFAULT_CATEGORIES[0],
-              area: '',
-              status: 'Ready to Start',
-              priority: 'Medium',
-              assignee: '',
-              dueDate: '',
-              notes: '',
-              materials: [],
-              leftoverMaterials: [],
-            });
+            setTaskForm({ title: '', stage: categories[0] || 'Layout', area: '', status: 'Ready to Start', priority: 'Medium', assignee: '', dueDate: '', notes: '', materials: [], leftoverMaterials: [] });
             setShowTaskModal(true);
           }}
           className="inline-flex items-center gap-1.5 bg-[#335DFF] text-white font-bold text-xs px-4 py-2.5 rounded-xl cursor-pointer"
@@ -1430,113 +1418,54 @@ export default function App() {
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl p-3">
-        <div className="flex flex-wrap items-center gap-2 flex-1">
-          <div className="relative flex-1 min-w-[180px]">
-            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              value={taskSearch}
-              onChange={(e) => setTaskSearch(e.target.value)}
-              placeholder="Search task, location or employee..."
-              className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none"
-            />
-          </div>
-          <select
-            value={filterStage}
-            onChange={(e) => setFilterStage(e.target.value)}
-            className="text-xs px-2.5 py-1.5 border border-slate-200 rounded-lg bg-slate-50"
-          >
-            <option value="All">All Categories</option>
-            {categories.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
+      <div className="flex flex-wrap items-center gap-2 bg-white border border-slate-200 rounded-xl p-3">
+        <div className="relative flex-1 min-w-[180px]">
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            value={taskSearch}
+            onChange={(e) => setTaskSearch(e.target.value)}
+            placeholder="Search task, location or employee..."
+            className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none"
+          />
         </div>
-        <div className="inline-flex bg-slate-100 p-1 rounded-lg">
-          <button
-            onClick={() => setTaskViewMode('kanban')}
-            className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 cursor-pointer ${
-              taskViewMode === 'kanban' ? 'bg-white shadow-sm' : 'text-slate-500'
-            }`}
-          >
-            <LayoutGrid size={13} /> Board
-          </button>
-          <button
-            onClick={() => setTaskViewMode('list')}
-            className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 cursor-pointer ${
-              taskViewMode === 'list' ? 'bg-white shadow-sm' : 'text-slate-500'
-            }`}
-          >
-            <List size={13} /> List
-          </button>
-        </div>
+        <select value={filterStage} onChange={(e) => setFilterStage(e.target.value)} className="text-xs px-2.5 py-1.5 border border-slate-200 rounded-lg bg-slate-50">
+          <option value="All">All Categories</option>
+          {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+        </select>
       </div>
 
-      {taskViewMode === 'kanban' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          {STATUSES.map((status) => {
-            const colTasks = filteredTasks.filter((t) => t.status === status);
-            const meta = STATUS_META[status];
-            return (
-              <div key={status} className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-3 min-h-[260px]">
-                <div className="flex items-center justify-between px-1">
-                  <span className="flex items-center gap-2 text-xs font-extrabold text-slate-700 uppercase">
-                    <span className={`w-2 h-2 rounded-full ${meta.dot}`} />
-                    {status}
-                  </span>
-                  <span className="bg-white border border-slate-200 text-slate-600 text-[11px] font-bold px-2 py-0.5 rounded-full">
-                    {colTasks.length}
-                  </span>
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {STATUSES.map((status) => {
+          const list = filteredTasks.filter((t) => t.status === status);
+          const meta = STATUS_META[status];
+          return (
+            <div key={status} className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-3 min-h-[260px]">
+              <div className="flex items-center justify-between px-1">
+                <div className="flex items-center gap-2">
+                  <span className={`w-2 h-2 rounded-full ${meta.dot}`} />
+                  <h3 className="text-xs font-extrabold uppercase text-slate-700">{status}</h3>
                 </div>
-                <div className="space-y-2.5">
-                  {colTasks.map((t) => (
-                    <div key={t.id} className="bg-white border border-slate-200 rounded-xl p-3 space-y-2 shadow-sm">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className="text-[10px] font-bold text-white px-2 py-0.5 rounded-full"
-                          style={{ backgroundColor: getStageColor(t.stage) }}
-                        >
-                          {t.stage}
-                        </span>
-                        <button
-                          onClick={() => setTasks((prev) => prev.filter((x) => x.id !== t.id))}
-                          className="text-slate-400 hover:text-red-600 cursor-pointer"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                      <h4 className="text-xs font-extrabold text-slate-900">{t.title}</h4>
-                      {t.area && (
-                        <p className="text-[11px] text-slate-500 flex items-center gap-1">
-                          <MapPin size={11} /> {t.area}
-                        </p>
-                      )}
-                      {t.assignee && (
-                        <p className="text-[11px] font-bold text-slate-700">Assigned: {t.assignee}</p>
-                      )}
+                <span className="text-[11px] font-bold bg-white border border-slate-200 px-2 py-0.5 rounded-full">{list.length}</span>
+              </div>
+              {list.map((t) => (
+                <div key={t.id} className="bg-white border border-slate-200 rounded-xl p-3 shadow-sm space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[10px] font-bold bg-[#335DFF] text-white px-2 py-0.5 rounded-full">{t.stage}</span>
+                    <div className="flex items-center gap-1">
+                      <button onClick={() => { setEditingTask(t); setTaskForm({ ...t }); setShowTaskModal(true); }} className="p-1 text-slate-400 hover:text-slate-800 cursor-pointer"><Edit3 size={13} /></button>
+                      <button onClick={() => setTasks((prev) => prev.filter((x) => x.id !== t.id))} className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={13} /></button>
                     </div>
-                  ))}
-                  {colTasks.length === 0 && (
-                    <p className="text-center text-xs text-slate-400 py-8">No tasks</p>
-                  )}
+                  </div>
+                  <p className="text-xs font-extrabold text-slate-900">{t.title}</p>
+                  {t.area && <p className="text-[11px] text-slate-500 flex items-center gap-1"><MapPin size={11} /> {t.area}</p>}
+                  {t.assignee && <p className="text-[11px] font-bold text-slate-700">Assigned: {t.assignee}</p>}
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
-          {filteredTasks.map((t) => (
-            <div key={t.id} className="p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div>
-                <p className="font-extrabold text-slate-900">{t.title}</p>
-                <p className="text-slate-500">{t.stage} • {t.area || 'No location'}</p>
-              </div>
-              <span className="font-bold text-slate-700">{t.status}</span>
+              ))}
+              {list.length === 0 && <p className="text-center text-xs text-slate-400 py-8">No tasks</p>}
             </div>
-          ))}
-        </div>
-      )}
+          );
+        })}
+      </div>
     </div>
   );
 
@@ -1544,504 +1473,107 @@ export default function App() {
   // RENDER: JOB PROGRESS
   // ============================================================================
   const renderJobProgress = () => {
-    const floors = jobProgress.floors || [];
-    const blockers = jobProgress.blockers || [];
-    const meta = jobProgress.meta || {};
-    const summary = jobProgress.summary || {};
-    const production = jobProgress.production || {};
-    const lookahead = jobProgress.lookahead || {};
-    const signOff = jobProgress.signOff || {};
-
-    const updateMeta = (field, value) =>
-      setJobProgress((prev) => ({ ...prev, meta: { ...(prev.meta || {}), [field]: value } }));
-    const updateSummary = (field, value) =>
-      setJobProgress((prev) => ({ ...prev, summary: { ...(prev.summary || {}), [field]: value } }));
-    const updateProduction = (field, value) =>
-      setJobProgress((prev) => ({ ...prev, production: { ...(prev.production || {}), [field]: value } }));
-    const updateLookahead = (field, value) =>
-      setJobProgress((prev) => ({ ...prev, lookahead: { ...(prev.lookahead || {}), [field]: value } }));
-    const updateSignOff = (field, value) =>
-      setJobProgress((prev) => ({ ...prev, signOff: { ...(prev.signOff || {}), [field]: value } }));
-
-    const cycleStatus = (floorId, stageKey) => {
+    const updateMeta = (key, val) => setJobProgress((prev) => ({ ...prev, meta: { ...prev.meta, [key]: val } }));
+    const cycleCell = (floorId, stageKey) => {
       setJobProgress((prev) => ({
         ...prev,
-        floors: (prev.floors || []).map((fl) => {
-          if (fl.id !== floorId) return fl;
-          const cur = fl.cells?.[stageKey]?.status || 'NS';
+        floors: prev.floors.map((f) => {
+          if (f.id !== floorId) return f;
+          const cur = f.cells[stageKey]?.status || 'NS';
           const next = JP_STATUS_ORDER[(JP_STATUS_ORDER.indexOf(cur) + 1) % JP_STATUS_ORDER.length];
-          return {
-            ...fl,
-            cells: {
-              ...(fl.cells || {}),
-              [stageKey]: { ...(fl.cells?.[stageKey] || {}), status: next },
-            },
-          };
+          return { ...f, cells: { ...f.cells, [stageKey]: { ...f.cells[stageKey], status: next } } };
         }),
       }));
     };
-
-    const updateCellNote = (floorId, stageKey, note) => {
-      setJobProgress((prev) => ({
-        ...prev,
-        floors: (prev.floors || []).map((fl) =>
-          fl.id !== floorId
-            ? fl
-            : {
-                ...fl,
-                cells: {
-                  ...(fl.cells || {}),
-                  [stageKey]: { ...(fl.cells?.[stageKey] || {}), note },
-                },
-              }
-        ),
-      }));
-    };
-
-    const updateFloorPhotoRef = (floorId, photoRef) => {
-      setJobProgress((prev) => ({
-        ...prev,
-        floors: (prev.floors || []).map((fl) => (fl.id === floorId ? { ...fl, photoRef } : fl)),
-      }));
-    };
-
-    const removeFloor = (floorId) => {
-      setJobProgress((prev) => ({
-        ...prev,
-        floors: (prev.floors || []).filter((fl) => fl.id !== floorId),
-      }));
-      showToast('Floor removed');
-    };
-
     const addFloor = () => {
-      if (!newFloorName.trim()) return;
+      const name = `Level ${jobProgress.floors.length + 1}`;
       const cells = {};
-      JOB_PROGRESS_STAGES.forEach((s) => {
-        cells[s.key] = { status: 'NS', note: '' };
-      });
-      setJobProgress((prev) => ({
-        ...prev,
-        floors: [{ id: genId('fl'), name: newFloorName.trim(), photoRef: '', cells }, ...(prev.floors || [])],
-      }));
-      setNewFloorName('');
-      showToast('Floor added!');
+      JOB_PROGRESS_STAGES.forEach((s) => { cells[s.key] = { status: 'NS', note: '' }; });
+      setJobProgress((prev) => ({ ...prev, floors: [{ id: genId('fl'), name, photoRef: '', cells }, ...prev.floors] }));
     };
 
-    const addBlocker = () => {
-      if (!newBlocker.issue.trim()) return;
-      const nextNum = String(blockers.length + 1).padStart(2, '0');
-      setJobProgress((prev) => ({
-        ...prev,
-        blockers: [
-          {
-            id: `BLK-${nextNum}`,
-            floor: newBlocker.floor.trim(),
-            issue: newBlocker.issue.trim(),
-            owner: newBlocker.owner.trim(),
-            targetDate: newBlocker.targetDate,
-            status: 'Open',
-          },
-          ...(prev.blockers || []),
-        ],
-      }));
-      setNewBlocker({ floor: '', issue: '', owner: '', targetDate: '', status: 'Open' });
-      showToast('Blocker added!');
-    };
-
-    const toggleBlockerStatus = (id) => {
-      setJobProgress((prev) => ({
-        ...prev,
-        blockers: (prev.blockers || []).map((b) =>
-          b.id === id ? { ...b, status: b.status === 'Open' ? 'Resolved' : 'Open' } : b
-        ),
-      }));
-    };
-
-    const removeBlocker = (id) => {
-      setJobProgress((prev) => ({
-        ...prev,
-        blockers: (prev.blockers || []).filter((b) => b.id !== id),
-      }));
-    };
-
-    const totalCells = floors.length * JOB_PROGRESS_STAGES.length;
-    const weightedSum = floors.reduce(
-      (acc, fl) =>
-        acc +
-        JOB_PROGRESS_STAGES.reduce((sAcc, st) => {
-          const code = fl.cells?.[st.key]?.status || 'NS';
-          return sAcc + (JP_STATUS_META[code]?.weight || 0);
-        }, 0),
+    const totalCells = jobProgress.floors.length * JOB_PROGRESS_STAGES.length;
+    const weighted = jobProgress.floors.reduce(
+      (sum, f) => sum + JOB_PROGRESS_STAGES.reduce((s, st) => s + (JP_STATUS_META[f.cells[st.key]?.status || 'NS']?.weight || 0), 0),
       0
     );
-    const overallPct = totalCells > 0 ? Math.round((weightedSum / totalCells) * 100) : 0;
-    const openBlockers = blockers.filter((b) => b.status === 'Open').length;
+    const overallPct = totalCells > 0 ? Math.round((weighted / totalCells) * 100) : 0;
 
     return (
       <div className="space-y-4">
-        {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-extrabold text-slate-900">Job Progress</h1>
-            <p className="text-xs text-slate-500">
-              {currentProject?.name} • {meta.reportSubtitle || 'Interior Partition, Boarding, Finishing & Inspection Tracker'}
-            </p>
+            <p className="text-xs text-slate-500">{currentProject?.name} • Floor matrix, notes &amp; sign-off</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 print:hidden">
-            <button
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 bg-[#0F172A] text-white text-xs font-bold px-3.5 py-2 rounded-xl cursor-pointer"
-            >
-              <Printer size={14} /> Print / PDF
-            </button>
+          <div className="flex items-center gap-2">
+            <button onClick={addFloor} className="inline-flex items-center gap-1.5 bg-[#0F172A] text-white font-bold text-xs px-3.5 py-2 rounded-xl cursor-pointer"><Plus size={14} /> Add Floor</button>
+            <button onClick={() => window.print()} className="inline-flex items-center gap-1.5 bg-[#335DFF] text-white font-bold text-xs px-3.5 py-2 rounded-xl cursor-pointer"><Printer size={14} /> Print / PDF</button>
           </div>
         </div>
 
-        {/* KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-white border border-blue-200 rounded-2xl p-4 shadow-sm">
-            <p className="text-[11px] font-bold text-[#335DFF] uppercase">Overall Completion</p>
-            <p className="text-2xl font-extrabold text-slate-900 mt-1">{overallPct}%</p>
-            <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-2">
-              <div className="h-full bg-[#335DFF] rounded-full transition-all" style={{ width: `${overallPct}%` }} />
-            </div>
-          </div>
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
-            <p className="text-[11px] font-bold text-slate-500 uppercase">Tracked Floors</p>
-            <p className="text-2xl font-extrabold text-slate-900 mt-1">{floors.length}</p>
-            <p className="text-[11px] text-slate-500 font-bold mt-1">{JOB_PROGRESS_STAGES.length} stages per floor</p>
-          </div>
-          <div className="bg-white border border-amber-200 rounded-2xl p-4 shadow-sm">
-            <p className="text-[11px] font-bold text-amber-600 uppercase">Open Blockers / RFIs</p>
-            <p className="text-2xl font-extrabold text-slate-900 mt-1">{openBlockers}</p>
-            <p className="text-[11px] text-slate-500 font-bold mt-1">{blockers.length} total logged</p>
-          </div>
+        <div className="grid grid-cols-3 gap-3">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4"><p className="text-[10px] font-bold uppercase text-slate-500">Overall</p><p className="text-2xl font-extrabold text-[#335DFF]">{overallPct}%</p></div>
+          <div className="bg-white border border-slate-200 rounded-2xl p-4"><p className="text-[10px] font-bold uppercase text-slate-500">Floors</p><p className="text-2xl font-extrabold">{jobProgress.floors.length}</p></div>
+          <div className="bg-white border border-slate-200 rounded-2xl p-4"><p className="text-[10px] font-bold uppercase text-slate-500">Open Blockers</p><p className="text-2xl font-extrabold text-amber-600">{(jobProgress.blockers || []).filter((b) => b.status === 'Open').length}</p></div>
         </div>
 
-        {/* Report Metadata */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
-          <h2 className="text-sm font-extrabold text-slate-900">Report Details</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs items-end">
-            <div className="min-w-0">
-              <label className="block font-bold text-slate-500 mb-1 truncate">Report #</label>
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          {[
+            { label: 'Report #', key: 'reportNo', type: 'text' },
+            { label: 'Report Date', key: 'reportDate', type: 'date' },
+            { label: 'Active Floors', key: 'activeFloors', type: 'text' },
+            { label: 'Temp / RH', key: 'tempRh', type: 'text' },
+          ].map((f) => (
+            <div key={f.key} className="min-w-0">
+              <label className="block font-bold text-slate-500 mb-1">{f.label}</label>
               <input
-                value={meta.reportNo || ''}
-                onChange={(e) => updateMeta('reportNo', e.target.value)}
-                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50"
+                type={f.type}
+                value={jobProgress.meta?.[f.key] || ''}
+                onChange={(e) => updateMeta(f.key, e.target.value)}
+                className="w-full h-9 box-border px-3 border border-slate-200 rounded-xl bg-slate-50 appearance-none"
               />
             </div>
-            <div className="min-w-0">
-              <label className="block font-bold text-slate-500 mb-1 truncate">Report Date</label>
-              <input
-                type="date"
-                value={meta.reportDate || ''}
-                onChange={(e) => updateMeta('reportDate', e.target.value)}
-                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50 appearance-none"
-              />
-            </div>
-            <div className="min-w-0">
-              <label className="block font-bold text-slate-500 mb-1 truncate">Active Floors</label>
-              <input
-                value={meta.activeFloors || ''}
-                onChange={(e) => updateMeta('activeFloors', e.target.value)}
-                placeholder="e.g. Levels 14–18"
-                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50"
-              />
-            </div>
-            <div className="min-w-0">
-              <label className="block font-bold text-slate-500 mb-1 truncate">Temp / Humidity</label>
-              <input
-                value={meta.tempRh || ''}
-                onChange={(e) => updateMeta('tempRh', e.target.value)}
-                placeholder="e.g. 19°C / 42% RH"
-                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50"
-              />
-            </div>
-            <div className="min-w-0">
-              <label className="block font-bold text-slate-500 mb-1 truncate">General Contractor</label>
-              <input
-                value={meta.contractor || ''}
-                onChange={(e) => updateMeta('contractor', e.target.value)}
-                placeholder="GC name"
-                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50"
-              />
-            </div>
-            <div className="min-w-0">
-              <label className="block font-bold text-slate-500 mb-1 truncate">Prepared By</label>
-              <input
-                value={meta.preparedBy || ''}
-                onChange={(e) => updateMeta('preparedBy', e.target.value)}
-                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50"
-              />
-            </div>
-            <div className="min-w-0">
-              <label className="block font-bold text-slate-500 mb-1 truncate">Expected Completion</label>
-              <input
-                type="date"
-                value={meta.expectedDate || ''}
-                onChange={(e) => updateMeta('expectedDate', e.target.value)}
-                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50 appearance-none"
-              />
-            </div>
-            <div className="min-w-0">
-              <label className="block font-bold text-slate-500 mb-1 truncate">Hoist / Access</label>
-              <input
-                value={meta.hoist || ''}
-                onChange={(e) => updateMeta('hoist', e.target.value)}
-                placeholder="e.g. North Hoist"
-                className="w-full h-9 box-border px-3 py-1.5 border border-slate-200 rounded-xl bg-slate-50"
-              />
-            </div>
-          </div>
+          ))}
         </div>
 
-        {/* Floor-by-Floor Status Matrix */}
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-          <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-extrabold text-slate-900">Floor-by-Floor Matrix</h2>
-              <p className="text-[11px] text-slate-500">Tap any status pill to cycle: Not Started → In Progress → Awaiting QC → Complete</p>
-            </div>
-            <div className="flex items-center gap-2 print:hidden">
-              <input
-                value={newFloorName}
-                onChange={(e) => setNewFloorName(e.target.value)}
-                placeholder="New floor (e.g. Level 19)"
-                className="text-xs px-3 py-1.5 border border-slate-200 rounded-xl bg-white"
-              />
-              <button
-                onClick={addFloor}
-                className="bg-[#335DFF] text-white text-xs font-bold px-3.5 py-1.5 rounded-xl cursor-pointer whitespace-nowrap"
-              >
-                + Add Floor
-              </button>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left border-collapse">
-              <thead className="bg-white border-b border-slate-200 text-slate-500 uppercase text-[10px] tracking-wide">
-                <tr>
-                  <th className="py-3 px-4 sticky left-0 bg-white z-10 min-w-[140px]">Floor / Photo Ref</th>
-                  {JOB_PROGRESS_STAGES.map((st) => (
-                    <th key={st.key} className="py-3 px-2.5 text-center min-w-[130px]">{st.label}</th>
-                  ))}
-                  <th className="py-3 px-3 text-center w-12 print:hidden">Del</th>
+        <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
+          <table className="w-full text-left text-xs min-w-[760px]">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+              <tr>
+                <th className="p-3">Floor / Photo Ref</th>
+                {JOB_PROGRESS_STAGES.map((st) => <th key={st.key} className="p-3">{st.label}</th>)}
+                <th className="p-3 w-10"></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {jobProgress.floors.map((fl) => (
+                <tr key={fl.id}>
+                  <td className="p-3 font-extrabold text-slate-900">
+                    <div>{fl.name}</div>
+                    <div className="text-[10px] font-normal text-slate-400">{fl.photoRef || 'No photo ref'}</div>
+                  </td>
+                  {JOB_PROGRESS_STAGES.map((st) => {
+                    const cell = fl.cells[st.key] || { status: 'NS', note: '' };
+                    const meta = JP_STATUS_META[cell.status] || JP_STATUS_META.NS;
+                    return (
+                      <td key={st.key} className="p-2">
+                        <button onClick={() => cycleCell(fl.id, st.key)} className={`w-full px-2 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${meta.cls}`}>
+                          {meta.label}
+                        </button>
+                      </td>
+                    );
+                  })}
+                  <td className="p-2 text-center">
+                    <button onClick={() => setJobProgress((prev) => ({ ...prev, floors: prev.floors.filter((x) => x.id !== fl.id) }))} className="text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={14} /></button>
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {floors.map((fl) => (
-                  <tr key={fl.id} className="align-middle hover:bg-slate-50/70">
-                    <td className="py-3 px-4 sticky left-0 bg-white z-10 whitespace-nowrap space-y-1 border-r border-slate-100">
-                      <p className="font-extrabold text-slate-900">{fl.name}</p>
-                      <input
-                        value={fl.photoRef || ''}
-                        onChange={(e) => updateFloorPhotoRef(fl.id, e.target.value)}
-                        placeholder="Photo ref..."
-                        className="w-28 text-[10px] px-2 py-1 border border-slate-200 rounded-md bg-slate-50 text-slate-600"
-                      />
-                    </td>
-                    {JOB_PROGRESS_STAGES.map((st) => {
-                      const code = fl.cells?.[st.key]?.status || 'NS';
-                      const note = fl.cells?.[st.key]?.note || '';
-                      const metaStyle = JP_STATUS_META[code] || JP_STATUS_META.NS;
-                      return (
-                        <td key={st.key} className="py-2.5 px-2 text-center space-y-1.5">
-                          <button
-                            onClick={() => cycleStatus(fl.id, st.key)}
-                            className={`w-full py-1.5 px-2 rounded-lg border font-bold text-[10px] cursor-pointer transition ${metaStyle.cls}`}
-                          >
-                            {metaStyle.label}
-                          </button>
-                          <input
-                            value={note}
-                            onChange={(e) => updateCellNote(fl.id, st.key, e.target.value)}
-                            placeholder="Note..."
-                            className="w-full text-[10px] px-2 py-1 border border-slate-200 rounded-md bg-slate-50 text-slate-600 text-center"
-                          />
-                        </td>
-                      );
-                    })}
-                    <td className="py-3 px-3 text-center print:hidden">
-                      <button
-                        onClick={() => removeFloor(fl.id)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-                {floors.length === 0 && (
-                  <tr>
-                    <td colSpan={JOB_PROGRESS_STAGES.length + 2} className="py-8 text-center text-slate-400">
-                      No floors tracked yet. Add a floor above to start tracking.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Executive Summary */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
-          <h2 className="text-sm font-extrabold text-slate-900">Executive Summary</h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-            <div>
-              <label className="block font-bold text-slate-500 mb-1">Overall Status</label>
-              <textarea
-                rows={2}
-                value={summary.overall || ''}
-                onChange={(e) => updateSummary('overall', e.target.value)}
-                placeholder="Summary of current site progress..."
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-500 mb-1">Next Milestone</label>
-              <textarea
-                rows={2}
-                value={summary.milestone || ''}
-                onChange={(e) => updateSummary('milestone', e.target.value)}
-                placeholder="Upcoming inspection or boarding target..."
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-500 mb-1">Key Risk / Delay</label>
-              <textarea
-                rows={2}
-                value={summary.risk || ''}
-                onChange={(e) => updateSummary('risk', e.target.value)}
-                placeholder="Any schedule or material risks..."
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Blockers & RFIs */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
-          <h2 className="text-sm font-extrabold text-slate-900">Blockers &amp; RFIs ({blockers.length})</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs print:hidden">
-            <input
-              value={newBlocker.floor}
-              onChange={(e) => setNewBlocker({ ...newBlocker, floor: e.target.value })}
-              placeholder="Floor / Area"
-              className="px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
-            />
-            <input
-              value={newBlocker.issue}
-              onChange={(e) => setNewBlocker({ ...newBlocker, issue: e.target.value })}
-              placeholder="Issue description..."
-              className="px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 sm:col-span-2"
-            />
-            <div className="flex gap-2">
-              <input
-                value={newBlocker.owner}
-                onChange={(e) => setNewBlocker({ ...newBlocker, owner: e.target.value })}
-                placeholder="Owner / Trade"
-                className="flex-1 min-w-0 px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
-              />
-              <button
-                onClick={addBlocker}
-                className="bg-[#335DFF] text-white font-bold px-3 py-2 rounded-xl cursor-pointer shrink-0"
-              >
-                + Add
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            {blockers.map((b) => (
-              <div key={b.id} className="border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div>
-                  <span className="text-[10px] font-extrabold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full mr-2">
-                    {b.id}
-                  </span>
-                  <span className="font-extrabold text-slate-900">{b.floor || 'General'}</span>
-                  <span className="text-slate-600"> — {b.issue}</span>
-                  {b.owner && <span className="text-slate-400"> ({b.owner})</span>}
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => toggleBlockerStatus(b.id)}
-                    className={`px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer border ${
-                      b.status === 'Resolved'
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : 'bg-amber-50 text-amber-700 border-amber-200'
-                    }`}
-                  >
-                    {b.status}
-                  </button>
-                  <button
-                    onClick={() => removeBlocker(b.id)}
-                    className="text-slate-400 hover:text-red-600 cursor-pointer print:hidden"
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </div>
-              </div>
-            ))}
-            {blockers.length === 0 && (
-              <p className="text-xs text-slate-400 text-center py-4">No blockers logged.</p>
-            )}
-          </div>
-        </div>
-
-        {/* Production, Lookahead & Sign-Off */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3 text-xs">
-            <h2 className="text-sm font-extrabold text-slate-900">Production &amp; Lookahead</h2>
-            <input
-              value={production.sheetsHung || ''}
-              onChange={(e) => updateProduction('sheetsHung', e.target.value)}
-              placeholder="Sheets hung this period (e.g. 420 sheets)"
-              className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
-            />
-            <textarea
-              rows={2}
-              value={production.finishingNotes || ''}
-              onChange={(e) => updateProduction('finishingNotes', e.target.value)}
-              placeholder="Finishing / taping notes..."
-              className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
-            />
-            <input
-              value={lookahead.priority1 || ''}
-              onChange={(e) => updateLookahead('priority1', e.target.value)}
-              placeholder="Next week priority #1"
-              className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
-            />
-            <input
-              value={lookahead.priority2 || ''}
-              onChange={(e) => updateLookahead('priority2', e.target.value)}
-              placeholder="Next week priority #2"
-              className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
-            />
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3 text-xs">
-            <h2 className="text-sm font-extrabold text-slate-900">Sign-Off</h2>
-            <input
-              value={signOff.preparedBy || ''}
-              onChange={(e) => updateSignOff('preparedBy', e.target.value)}
-              placeholder="Prepared by (Vision Drywall)"
-              className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
-            />
-            <input
-              value={signOff.gcSuper || ''}
-              onChange={(e) => updateSignOff('gcSuper', e.target.value)}
-              placeholder="GC Superintendent"
-              className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
-            />
-            <input
-              type="date"
-              value={signOff.date || ''}
-              onChange={(e) => updateSignOff('date', e.target.value)}
-              className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50"
-            />
-          </div>
+              ))}
+              {jobProgress.floors.length === 0 && (
+                <tr><td colSpan={JOB_PROGRESS_STAGES.length + 2} className="p-6 text-center text-slate-400">No floors added yet. Click + Add Floor.</td></tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
     );
@@ -2050,139 +1582,102 @@ export default function App() {
   // ============================================================================
   // RENDER: MATERIALS
   // ============================================================================
-  const renderMaterials = () => {
-    const shackItems = inventory.filter((m) => m.status === 'shack');
-    const tabItems = inventory.filter((m) => m.status === matTab);
-    return (
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-extrabold text-slate-900">Materials</h1>
-            <p className="text-xs text-slate-500">
-              {currentProject?.name} • To Order → Ordered → On Jobsite → Leftover &amp; Shack
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
+  const renderMaterials = () => (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold text-slate-900">Materials</h1>
+          <p className="text-xs text-slate-500">{currentProject?.name} • To Order → Ordered → On Jobsite → Leftover &amp; Shack</p>
+        </div>
+        <button
+          onClick={() => {
+            setAddMatForm({ type: '', size: '', quantity: '1 pcs', location: '', status: matTab });
+            setShowAddMatModal(true);
+          }}
+          className="inline-flex items-center gap-1.5 bg-[#335DFF] text-white font-bold text-xs px-4 py-2.5 rounded-xl cursor-pointer"
+        >
+          <Plus size={15} /> Add Material
+        </button>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {[
+          { id: 'to_order', label: 'To Order' },
+          { id: 'ordered', label: 'Ordered' },
+          { id: 'onsite', label: 'On Jobsite' },
+          { id: 'leftover', label: 'Leftover' },
+        ].map((tab) => {
+          const count = inventory.filter((m) => m.status === tab.id).length;
+          return (
             <button
-              onClick={() => {
-                setAddMatForm({ type: '', size: '', quantity: '1 pcs', location: '', status: matTab });
-                setShowAddMatModal(true);
-              }}
-              className="inline-flex items-center gap-1.5 bg-[#335DFF] text-white font-bold text-xs px-4 py-2.5 rounded-xl cursor-pointer"
+              key={tab.id}
+              onClick={() => setMatTab(tab.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+                matTab === tab.id ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-slate-700 border-slate-200'
+              }`}
             >
-              <Plus size={15} /> Add Material
+              {tab.label} ({count})
             </button>
-          </div>
-        </div>
+          );
+        })}
+      </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {[
-            { id: 'to_order', label: 'To Order' },
-            { id: 'ordered', label: 'Ordered' },
-            { id: 'onsite', label: 'On Jobsite' },
-            { id: 'leftover', label: 'Leftover' },
-          ].map((tb) => {
-            const count = inventory.filter((m) => m.status === tb.id).length;
-            const active = matTab === tb.id;
-            return (
-              <button
-                key={tb.id}
-                onClick={() => setMatTab(tb.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
-                  active ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-slate-700 border-slate-200'
-                }`}
-              >
-                {tb.label} ({count})
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="lg:col-span-2 space-y-3">
-            {tabItems.map((m) => (
-              <div key={m.id} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 shadow-sm">
-                <div className="flex items-center justify-between gap-2">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="lg:col-span-2 space-y-3">
+          {groupedInventory.map((grp) => (
+            <div key={grp.key} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5">
+              <h3 className="text-sm font-extrabold text-slate-900">{grp.type}</h3>
+              {grp.items.map((item) => (
+                <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
                   <div>
-                    <h3 className="text-sm font-extrabold text-slate-900">{m.type}</h3>
-                    <p className="text-[11px] text-slate-500">Size: {m.size || '—'} • {m.location || 'No location'}</p>
+                    <p className="font-bold">Size: {item.size || '—'}</p>
+                    <p className="text-slate-500 flex items-center gap-1"><MapPin size={11} /> {item.location || 'No location'}</p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button
-                      onClick={() =>
-                        setInventory((prev) =>
-                          prev.map((x) => (x.id === m.id ? { ...x, quantity: adjustQtyString(x.quantity, -1) } : x))
-                        )
-                      }
-                      className="w-7 h-7 rounded-lg border border-slate-200 flex items-center justify-center cursor-pointer"
-                    >
-                      <Minus size={12} />
-                    </button>
-                    <span className="text-xs font-extrabold min-w-[44px] text-center">{m.quantity}</span>
-                    <button
-                      onClick={() =>
-                        setInventory((prev) =>
-                          prev.map((x) => (x.id === m.id ? { ...x, quantity: adjustQtyString(x.quantity, 1) } : x))
-                        )
-                      }
-                      className="w-7 h-7 rounded-lg border border-slate-200 flex items-center justify-center cursor-pointer"
-                    >
-                      <Plus size={12} />
-                    </button>
-                    <button
-                      onClick={() => setInventory((prev) => prev.filter((x) => x.id !== m.id))}
-                      className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    <button onClick={() => setInventory((prev) => prev.map((m) => (m.id === item.id ? { ...m, quantity: adjustQtyString(m.quantity, -1) } : m)))} className="w-7 h-7 rounded-lg bg-white border font-bold cursor-pointer"><Minus size={12} className="mx-auto" /></button>
+                    <span className="font-extrabold min-w-[54px] text-center">{item.quantity}</span>
+                    <button onClick={() => setInventory((prev) => prev.map((m) => (m.id === item.id ? { ...m, quantity: adjustQtyString(m.quantity, 1) } : m)))} className="w-7 h-7 rounded-lg bg-white border font-bold cursor-pointer"><Plus size={12} className="mx-auto" /></button>
+                    <button onClick={() => setInventory((prev) => prev.filter((m) => m.id !== item.id))} className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={14} /></button>
                   </div>
                 </div>
-              </div>
-            ))}
-            {tabItems.length === 0 && (
-              <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-400">
-                No items in this tab.
-              </div>
-            )}
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 h-fit shadow-sm">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-extrabold text-slate-900">Shack Storage</h3>
-                <p className="text-[11px] text-slate-500">{shackItems.length} item(s) stored in Shack</p>
-              </div>
+              ))}
             </div>
-            {shackItems.length === 0 && (
-              <p className="text-[11px] text-slate-400 text-center py-6">
-                Shack is empty. Add materials here or send items from On Jobsite / Leftover.
-              </p>
-            )}
+          ))}
+          {groupedInventory.length === 0 && <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-400">No materials in this stage.</div>}
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 h-fit space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-extrabold text-slate-900">Shack Storage</h3>
+            <button onClick={() => { setAddMatForm({ type: '', size: '', quantity: '1 pcs', location: 'Shack', status: 'shack' }); setShowAddMatModal(true); }} className="text-xs font-bold bg-[#335DFF] text-white px-2.5 py-1 rounded-lg cursor-pointer">+ Add</button>
           </div>
+          {inventory.filter((m) => m.status === 'shack').map((m) => (
+            <div key={m.id} className="flex justify-between text-xs border-b border-slate-100 pb-2">
+              <span className="font-bold">{m.type}</span>
+              <span>{m.quantity}</span>
+            </div>
+          ))}
+          {inventory.filter((m) => m.status === 'shack').length === 0 && <p className="text-xs text-slate-400">Shack is empty.</p>}
         </div>
       </div>
-    );
-  };
+    </div>
+  );
 
   // ============================================================================
-  // RENDER: TOOLS
+  // RENDER: TOOLS CONTROL
   // ============================================================================
   const renderTools = () => {
     const q = toolSearch.trim().toLowerCase();
-    const filtered = tools.filter((t) =>
-      !q || `${t.name} ${t.brand || ''} ${t.serial || ''} ${t.assignee || ''}`.toLowerCase().includes(q)
-    );
-    const inShack = filtered.filter((t) => t.locationType === 'shack');
-    const withEmp = filtered.filter((t) => t.locationType !== 'shack');
+    const filtered = tools.filter((t) => !q || `${t.name} ${t.brand || ''} ${t.serial || ''} ${t.assignee || ''}`.toLowerCase().includes(q));
+    const inShack = filtered.filter((t) => t.locationType !== 'employee');
+    const withEmp = filtered.filter((t) => t.locationType === 'employee');
 
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-extrabold text-slate-900">Tools Control</h1>
-            <p className="text-xs text-slate-500">
-              {currentProject?.name} • Track tools in Shack &amp; assigned to employees
-            </p>
+            <p className="text-xs text-slate-500">{currentProject?.name} • Track tools in Shack &amp; assigned to employees</p>
           </div>
           <button
             onClick={() => {
@@ -2199,58 +1694,31 @@ export default function App() {
         <div className="bg-white border border-slate-200 rounded-xl p-3">
           <div className="relative">
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              value={toolSearch}
-              onChange={(e) => setToolSearch(e.target.value)}
-              placeholder="Search tool name, brand, serial or employee..."
-              className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none"
-            />
+            <input value={toolSearch} onChange={(e) => setToolSearch(e.target.value)} placeholder="Search tool name, brand, serial or employee..." className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none" />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="bg-white border border-indigo-200 rounded-2xl p-4 space-y-3 shadow-sm">
-            <h3 className="text-sm font-extrabold text-indigo-900">Tools in Shack ({inShack.length})</h3>
-            {inShack.length === 0 ? (
-              <p className="text-xs text-slate-400 text-center py-6">No tools currently in Shack.</p>
-            ) : (
-              inShack.map((tl) => (
-                <div key={tl.id} className="border border-slate-200 rounded-xl p-3 flex items-center justify-between text-xs">
-                  <div>
-                    <p className="font-extrabold text-slate-900">{tl.name}</p>
-                    <p className="text-slate-500">{tl.brand} {tl.serial ? `• ${tl.serial}` : ''}</p>
-                  </div>
-                  <button
-                    onClick={() => setTools((prev) => prev.filter((x) => x.id !== tl.id))}
-                    className="text-slate-400 hover:text-red-600 cursor-pointer"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              ))
-            )}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="bg-white border border-blue-200 rounded-2xl p-4 space-y-3">
+            <h3 className="text-sm font-extrabold text-[#335DFF]">Tools in Shack ({inShack.length})</h3>
+            {inShack.map((t) => (
+              <div key={t.id} className="flex items-center justify-between bg-slate-50 border rounded-xl p-3 text-xs">
+                <div><p className="font-extrabold">{t.name}</p><p className="text-slate-500">{t.brand || '—'} • {t.serial || 'No serial'}</p></div>
+                <button onClick={() => setTools((prev) => prev.filter((x) => x.id !== t.id))} className="text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={14} /></button>
+              </div>
+            ))}
+            {inShack.length === 0 && <p className="text-xs text-slate-400 text-center py-6">No tools currently in Shack.</p>}
           </div>
 
-          <div className="bg-white border border-emerald-200 rounded-2xl p-4 space-y-3 shadow-sm">
-            <h3 className="text-sm font-extrabold text-emerald-900">With Employees ({withEmp.length})</h3>
-            {withEmp.length === 0 ? (
-              <p className="text-xs text-slate-400 text-center py-6">No tools currently assigned to employees.</p>
-            ) : (
-              withEmp.map((tl) => (
-                <div key={tl.id} className="border border-slate-200 rounded-xl p-3 flex items-center justify-between text-xs">
-                  <div>
-                    <p className="font-extrabold text-slate-900">{tl.name}</p>
-                    <p className="text-slate-500">Assigned: <span className="font-bold text-slate-700">{tl.assignee || '—'}</span></p>
-                  </div>
-                  <button
-                    onClick={() => setTools((prev) => prev.filter((x) => x.id !== tl.id))}
-                    className="text-slate-400 hover:text-red-600 cursor-pointer"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              ))
-            )}
+          <div className="bg-white border border-emerald-200 rounded-2xl p-4 space-y-3">
+            <h3 className="text-sm font-extrabold text-emerald-700">With Employees ({withEmp.length})</h3>
+            {withEmp.map((t) => (
+              <div key={t.id} className="flex items-center justify-between bg-slate-50 border rounded-xl p-3 text-xs">
+                <div><p className="font-extrabold">{t.name}</p><p className="text-slate-500">Assigned to: <strong>{t.assignee}</strong></p></div>
+                <button onClick={() => setTools((prev) => prev.filter((x) => x.id !== t.id))} className="text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={14} /></button>
+              </div>
+            ))}
+            {withEmp.length === 0 && <p className="text-xs text-slate-400 text-center py-6">No tools currently assigned to employees.</p>}
           </div>
         </div>
       </div>
@@ -2261,251 +1729,142 @@ export default function App() {
   // RENDER: TIMESHEET
   // ============================================================================
   const renderTimesheet = () => {
-    const totalPending = timesheets
-      .filter((t) => t.status === 'Pending')
-      .reduce((s, t) => s + (Number(t.total) || 0), 0);
-    const totalPaid = timesheets
-      .filter((t) => t.status === 'Paid')
-      .reduce((s, t) => s + (Number(t.total) || 0), 0);
-    const totalSqFt = timesheets
-      .filter((t) => t.billingMode === 'sqft')
-      .reduce((s, t) => s + (Number(t.quantity) || 0), 0);
+    const pendingTotal = timesheets.filter((t) => t.status === 'Pending').reduce((s, t) => s + (Number(t.total) || 0), 0);
+    const paidTotal = timesheets.filter((t) => t.status === 'Paid').reduce((s, t) => s + (Number(t.total) || 0), 0);
+    const totalSqFt = timesheets.filter((t) => t.billingMode === 'sqft').reduce((s, t) => s + (Number(t.quantity) || 0), 0);
 
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-extrabold text-slate-900">Timesheet</h1>
-            <p className="text-xs text-slate-500">
-              {currentProject?.name} • Track sq ft, lin ft or hourly work &amp; generate employee payment receipts
-            </p>
+            <p className="text-xs text-slate-500">{currentProject?.name} • Track s/f, l/f or hourly work &amp; generate payment receipts</p>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                setEditingTs(null);
-                setTsForm({
-                  employeeName: '',
-                  date: new Date().toISOString().slice(0, 10),
-                  period: '',
-                  workDescription: '',
-                  billingMode: 'sqft',
-                  quantity: '',
-                  rate: '',
-                  status: 'Pending',
-                  notes: '',
-                });
-                setShowTsModal(true);
-              }}
-              className="inline-flex items-center gap-1.5 bg-[#335DFF] text-white font-bold text-xs px-4 py-2.5 rounded-xl cursor-pointer"
-            >
-              <Plus size={15} /> New Entry
-            </button>
-          </div>
+          <button onClick={openNewTimesheet} className="inline-flex items-center gap-1.5 bg-[#335DFF] text-white font-bold text-xs px-4 py-2.5 rounded-xl cursor-pointer">
+            <Plus size={15} /> New Entry
+          </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-white border border-amber-200 rounded-2xl p-4 shadow-sm">
-            <p className="text-[11px] font-bold text-amber-600 uppercase">Total Pending</p>
-            <p className="text-2xl font-extrabold text-slate-900 mt-1">${totalPending.toFixed(2)}</p>
-          </div>
-          <div className="bg-white border border-emerald-200 rounded-2xl p-4 shadow-sm">
-            <p className="text-[11px] font-bold text-emerald-600 uppercase">Total Paid</p>
-            <p className="text-2xl font-extrabold text-slate-900 mt-1">${totalPaid.toFixed(2)}</p>
-          </div>
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
-            <p className="text-[11px] font-bold text-slate-500 uppercase">Total Sq Ft Logged</p>
-            <p className="text-2xl font-extrabold text-slate-900 mt-1">{totalSqFt} sq ft</p>
-          </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="bg-white border border-amber-200 rounded-2xl p-4"><p className="text-[11px] font-bold uppercase text-amber-600">Total Pending</p><p className="text-2xl font-extrabold mt-1">${pendingTotal.toFixed(2)}</p></div>
+          <div className="bg-white border border-emerald-200 rounded-2xl p-4"><p className="text-[11px] font-bold uppercase text-emerald-600">Total Paid</p><p className="text-2xl font-extrabold mt-1">${paidTotal.toFixed(2)}</p></div>
+          <div className="bg-white border border-slate-200 rounded-2xl p-4"><p className="text-[11px] font-bold uppercase text-slate-500">Total Sq Ft Logged</p><p className="text-2xl font-extrabold mt-1">{totalSqFt} sq ft</p></div>
         </div>
 
-        {timesheets.length === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-400">
-            No timesheet entries yet. Click + New Entry to calculate sq ft, lin ft or hours and generate a receipt.
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {timesheets.map((ts) => (
-              <div key={ts.id} className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm text-xs">
-                <div>
-                  <p className="font-extrabold text-slate-900 text-sm">{ts.employeeName}</p>
-                  <p className="text-slate-500">
-                    {ts.date} • {ts.workDescription || '—'} • {ts.quantity} {getBillingMeta(ts.billingMode).unit} × ${Number(ts.rate).toFixed(2)}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-base font-extrabold text-slate-900">${Number(ts.total).toFixed(2)}</span>
-                  <button
-                    onClick={() => setReceiptTs(ts)}
-                    className="inline-flex items-center gap-1 bg-slate-100 hover:bg-slate-200 font-bold px-3 py-1.5 rounded-lg cursor-pointer"
-                  >
-                    <Receipt size={13} /> Receipt
-                  </button>
-                  <button
-                    onClick={() => setTimesheets((prev) => prev.filter((x) => x.id !== ts.id))}
-                    className="text-slate-400 hover:text-red-600 cursor-pointer"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
+        <div className="space-y-2">
+          {timesheets.map((ts) => (
+            <div key={ts.id} className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div>
+                <p className="font-extrabold text-slate-900">{ts.employeeName} — {ts.workDescription || 'Drywall work'}</p>
+                <p className="text-slate-500">{ts.date} • {ts.quantity} {getBillingMeta(ts.billingMode).unit} × ${Number(ts.rate).toFixed(2)}</p>
               </div>
-            ))}
-          </div>
-        )}
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-extrabold">${Number(ts.total).toFixed(2)}</span>
+                <button onClick={() => setReceiptTs(ts)} className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg font-bold cursor-pointer">Receipt</button>
+                <button onClick={() => setTimesheets((prev) => prev.filter((x) => x.id !== ts.id))} className="text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={14} /></button>
+              </div>
+            </div>
+          ))}
+          {timesheets.length === 0 && <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-400">No timesheet entries yet. Click + New Entry.</div>}
+        </div>
       </div>
     );
   };
 
   // ============================================================================
-  // RENDER: DAMAGES (REFERENCE # -> DAMAGE REPORTS & INVOICES)
+  // RENDER: DAMAGES (REFERENCE # + TRACKING + INVOICES)
   // ============================================================================
   const renderDamages = () => {
     const trackedCount = damages.filter((d) => d.status === 'Tracked').length;
     const reportedCount = damages.filter((d) => d.status === 'Reported').length;
     const completedCount = damages.filter((d) => d.status === 'Completed').length;
-    const pendingPay = damages
-      .filter((d) => (d.paymentStatus || 'Pending') !== 'Paid')
-      .reduce((s, d) => s + (parseFloat(d.estimatedCost) || 0), 0);
-    const paidPay = damages
-      .filter((d) => d.paymentStatus === 'Paid')
-      .reduce((s, d) => s + (parseFloat(d.estimatedCost) || 0), 0);
+    const pendingPay = damages.filter((d) => d.paymentStatus !== 'Paid').reduce((s, d) => s + (Number(d.estimatedCost) || 0), 0);
+    const paidPay = damages.filter((d) => d.paymentStatus === 'Paid').reduce((s, d) => s + (Number(d.estimatedCost) || 0), 0);
 
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-extrabold text-slate-900">Damages</h1>
-            <p className="text-xs text-slate-500">
-              {currentProject?.name} • Track damages by Reference # &amp; generate backcharge invoices
-            </p>
+            <h1 className="text-2xl font-extrabold text-slate-900">Damages &amp; Backcharges</h1>
+            <p className="text-xs text-slate-500">{currentProject?.name} • Track damages by Reference # and generate invoices</p>
           </div>
-          <div className="flex items-center gap-2">
-            {damages[0] && (
-              <button
-                onClick={() => setInvoiceDamage(damages[0])}
-                className="inline-flex items-center gap-1.5 bg-[#0F172A] text-white font-bold text-xs px-4 py-2.5 rounded-xl cursor-pointer"
-              >
-                <Receipt size={14} /> Open Invoice
-              </button>
-            )}
-            <button
-              onClick={openNewDamage}
-              className="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl cursor-pointer"
-            >
-              <Plus size={15} /> Log Damage
-            </button>
-          </div>
+          <button onClick={openNewDamage} className="inline-flex items-center gap-1.5 bg-red-600 text-white font-bold text-xs px-4 py-2.5 rounded-xl cursor-pointer">
+            <Plus size={15} /> Log Damage
+          </button>
         </div>
 
-        {/* Top 2 Summary Cards */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
-            <p className="text-[11px] font-extrabold text-slate-500 uppercase mb-3">Damage Tracking</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4">
+            <h3 className="text-xs font-extrabold uppercase text-slate-500 mb-3">Damage Tracking</h3>
             <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5">
-                <p className="text-lg font-extrabold text-amber-700">{trackedCount}</p>
-                <p className="text-[10px] font-bold text-amber-700">Tracked</p>
-              </div>
-              <div className="bg-blue-50 border border-blue-200 rounded-xl p-2.5">
-                <p className="text-lg font-extrabold text-[#335DFF]">{reportedCount}</p>
-                <p className="text-[10px] font-bold text-[#335DFF]">Reported</p>
-              </div>
-              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5">
-                <p className="text-lg font-extrabold text-emerald-700">{completedCount}</p>
-                <p className="text-[10px] font-bold text-emerald-700">Completed</p>
-              </div>
+              <div className="bg-amber-50 rounded-xl p-2.5"><p className="text-xl font-extrabold text-amber-700">{trackedCount}</p><p className="text-[10px] font-bold text-amber-600">Tracked</p></div>
+              <div className="bg-blue-50 rounded-xl p-2.5"><p className="text-xl font-extrabold text-blue-700">{reportedCount}</p><p className="text-[10px] font-bold text-blue-600">Reported</p></div>
+              <div className="bg-emerald-50 rounded-xl p-2.5"><p className="text-xl font-extrabold text-emerald-700">{completedCount}</p><p className="text-[10px] font-bold text-emerald-600">Completed</p></div>
             </div>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
-            <p className="text-[11px] font-extrabold text-slate-500 uppercase mb-3">Payments / Billing</p>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5">
-                <p className="text-[10px] font-bold text-amber-700 uppercase">Pending Payment</p>
-                <p className="text-xl font-extrabold text-slate-900">${pendingPay.toFixed(2)}</p>
-              </div>
-              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5">
-                <p className="text-[10px] font-bold text-emerald-700 uppercase">Paid / Recovered</p>
-                <p className="text-xl font-extrabold text-slate-900">${paidPay.toFixed(2)}</p>
-              </div>
+          <div className="bg-white border border-slate-200 rounded-2xl p-4">
+            <h3 className="text-xs font-extrabold uppercase text-slate-500 mb-3">Payments / Invoices</h3>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="bg-red-50 rounded-xl p-2.5"><p className="text-[10px] font-bold text-red-600">Pending Payment</p><p className="text-xl font-extrabold text-red-700">${pendingPay.toFixed(2)}</p></div>
+              <div className="bg-emerald-50 rounded-xl p-2.5"><p className="text-[10px] font-bold text-emerald-600">Paid / Recovered</p><p className="text-xl font-extrabold text-emerald-700">${paidPay.toFixed(2)}</p></div>
             </div>
           </div>
         </div>
 
-        {/* Bottom 2 Columns: Damage Reports (Left) & Invoices (Right) */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-sm">
-            <h2 className="text-sm font-extrabold text-slate-900">Damage Reports ({damages.length})</h2>
-            {damages.length === 0 ? (
-              <p className="text-xs text-slate-400 text-center py-8">No damages logged yet.</p>
-            ) : (
-              damages.map((d) => (
-                <div key={d.id} className="border border-slate-200 rounded-xl p-3 space-y-2 text-xs">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="text-[10px] font-extrabold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full">
-                        {d.referenceNo || d.id}
-                      </span>
-                      <h4 className="font-extrabold text-slate-900 mt-1">{d.title}</h4>
-                      <p className="text-slate-500">{d.responsibleType}{d.responsibleName ? ` • ${d.responsibleName}` : ''}</p>
-                    </div>
-                    <span className="font-extrabold text-slate-900">${Number(d.estimatedCost || 0).toFixed(2)}</span>
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+            <h3 className="text-sm font-extrabold text-slate-900">Damage Reports</h3>
+            {damages.map((d) => (
+              <div key={d.id} className="border border-slate-200 rounded-xl p-3 space-y-2 text-xs">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <span className="text-[10px] font-extrabold bg-slate-900 text-white px-2 py-0.5 rounded">{d.referenceNo || d.id}</span>
+                    <p className="font-extrabold text-slate-900 mt-1">{d.title}</p>
+                    <p className="text-slate-500">{d.responsibleType}{d.responsibleName ? ` • ${d.responsibleName}` : ''}</p>
                   </div>
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                    <span className="font-bold text-slate-600">{d.status}</span>
-                    <div className="flex items-center gap-2">
-                      <button onClick={() => setInvoiceDamage(d)} className="text-[#335DFF] font-bold hover:underline cursor-pointer">
-                        Open Invoice →
-                      </button>
-                      <button onClick={() => openEditDamage(d)} className="text-slate-400 hover:text-slate-800 cursor-pointer"><Edit3 size={13} /></button>
-                      <button onClick={() => setDamages((prev) => prev.filter((x) => x.id !== d.id))} className="text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={13} /></button>
-                    </div>
+                  <div className="flex items-center gap-1">
+                    <button onClick={() => openEditDamage(d)} className="p-1 text-slate-400 hover:text-slate-800 cursor-pointer"><Edit3 size={13} /></button>
+                    <button onClick={() => setDamages((prev) => prev.filter((x) => x.id !== d.id))} className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={13} /></button>
                   </div>
                 </div>
-              ))
-            )}
+                <div className="flex items-center justify-between pt-1 border-t border-slate-100">
+                  <span className="font-bold text-slate-600">{d.status}</span>
+                  <button onClick={() => setInvoiceDamage(d)} className="text-[#335DFF] font-bold hover:underline cursor-pointer">Open Invoice →</button>
+                </div>
+              </div>
+            ))}
+            {damages.length === 0 && <p className="text-xs text-slate-400 text-center py-6">No damages logged yet.</p>}
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-sm">
-            <h2 className="text-sm font-extrabold text-slate-900">Invoices ({damages.length})</h2>
-            {damages.length === 0 ? (
-              <p className="text-xs text-slate-400 text-center py-8">Log a damage to generate a linked invoice.</p>
-            ) : (
-              damages.map((d) => (
-                <div key={`inv-${d.id}`} className="border border-slate-200 rounded-xl p-3 flex items-center justify-between gap-2 text-xs">
-                  <div>
-                    <p className="font-extrabold text-slate-900">{d.referenceNo || d.id}</p>
-                    <p className="text-slate-500">{d.title}</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() =>
-                        setDamages((prev) =>
-                          prev.map((x) =>
-                            x.id === d.id
-                              ? { ...x, paymentStatus: x.paymentStatus === 'Paid' ? 'Pending' : 'Paid' }
-                              : x
-                          )
-                        )
-                      }
-                      className={`px-2.5 py-1 rounded-full font-bold text-[10px] cursor-pointer ${
-                        d.paymentStatus === 'Paid'
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : 'bg-amber-50 text-amber-700 border border-amber-200'
-                      }`}
-                    >
-                      {d.paymentStatus || 'Pending'}
-                    </button>
-                    <button
-                      onClick={() => setInvoiceDamage(d)}
-                      className="inline-flex items-center gap-1 bg-slate-100 hover:bg-slate-200 font-bold px-2.5 py-1 rounded-lg cursor-pointer"
-                    >
-                      <Printer size={12} /> PDF
-                    </button>
-                  </div>
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+            <h3 className="text-sm font-extrabold text-slate-900">Invoices</h3>
+            {damages.map((d) => (
+              <div key={`inv-${d.id}`} className="border border-slate-200 rounded-xl p-3 flex items-center justify-between gap-2 text-xs">
+                <div>
+                  <p className="font-extrabold text-slate-900">{d.referenceNo || d.invoiceNo || d.id}</p>
+                  <p className="text-slate-500">${Number(d.estimatedCost || 0).toFixed(2)} • {d.paymentStatus || 'Pending'}</p>
                 </div>
-              ))
-            )}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() =>
+                      setDamages((prev) =>
+                        prev.map((x) =>
+                          x.id === d.id ? { ...x, paymentStatus: x.paymentStatus === 'Paid' ? 'Pending' : 'Paid' } : x
+                        )
+                      )
+                    }
+                    className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
+                      d.paymentStatus === 'Paid' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+                    }`}
+                  >
+                    {d.paymentStatus === 'Paid' ? 'Paid' : 'Pending'}
+                  </button>
+                  <button onClick={() => setInvoiceDamage(d)} className="px-2.5 py-1 bg-slate-900 text-white rounded-lg font-bold cursor-pointer">PDF</button>
+                </div>
+              </div>
+            ))}
+            {damages.length === 0 && <p className="text-xs text-slate-400 text-center py-6">Invoices appear automatically from logged damages.</p>}
           </div>
         </div>
       </div>
@@ -2515,106 +1874,94 @@ export default function App() {
   // ============================================================================
   // RENDER: TO-DO LISTS
   // ============================================================================
-  const renderTodos = () => {
-    const createList = () => {
-      if (!newTodoTitle.trim()) return;
-      setTodos((prev) => [
-        { id: genId('td'), projectId: selectedProjectId, title: newTodoTitle.trim(), stage: newTodoStage, items: [] },
-        ...prev,
-      ]);
-      setNewTodoTitle('');
-      showToast('Checklist created!');
-    };
-
-    return (
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-extrabold text-slate-900">To-Do Lists</h1>
-            <p className="text-xs text-slate-500">
-              {currentProject?.name} • Field checklists &amp; punch lists
-            </p>
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-2xl p-3 flex flex-wrap gap-2">
-          <input
-            value={newTodoTitle}
-            onChange={(e) => setNewTodoTitle(e.target.value)}
-            placeholder="New checklist title..."
-            className="flex-1 min-w-[180px] px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
-          />
-          <select
-            value={newTodoStage}
-            onChange={(e) => setNewTodoStage(e.target.value)}
-            className="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white"
-          >
-            <option value="All">General</option>
-            {categories.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
-          <button
-            onClick={createList}
-            className="bg-[#335DFF] text-white font-bold text-xs px-4 py-2 rounded-xl cursor-pointer"
-          >
-            + Create List
-          </button>
-        </div>
-
-        {todos.length === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-400">
-            No checklists for {currentProject?.name} yet.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {todos.map((td) => (
-              <div key={td.id} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-extrabold text-slate-900">{td.title}</h3>
-                  <button
-                    onClick={() => setTodos((prev) => prev.filter((x) => x.id !== td.id))}
-                    className="text-slate-400 hover:text-red-600 cursor-pointer"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-                <div className="space-y-1.5">
-                  {(td.items || []).map((it) => (
-                    <label key={it.id} className="flex items-center gap-2 text-xs cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={!!it.done}
-                        onChange={() =>
-                          setTodos((prev) =>
-                            prev.map((list) =>
-                              list.id === td.id
-                                ? { ...list, items: list.items.map((x) => (x.id === it.id ? { ...x, done: !x.done } : x)) }
-                                : list
-                            )
-                          )
-                        }
-                      />
-                      <span className={it.done ? 'line-through text-slate-400' : 'text-slate-700'}>{it.text}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+  const renderTodos = () => (
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-2xl font-extrabold text-slate-900">To-Do Lists</h1>
+        <p className="text-xs text-slate-500">{currentProject?.name} • Field checklists &amp; punch lists</p>
       </div>
-    );
-  };
+
+      <div className="bg-white border border-slate-200 rounded-2xl p-3 flex flex-wrap gap-2">
+        <input
+          value={newTodoTitle}
+          onChange={(e) => setNewTodoTitle(e.target.value)}
+          placeholder="New checklist title..."
+          className="flex-1 min-w-[180px] px-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50"
+        />
+        <button
+          onClick={() => {
+            if (!newTodoTitle.trim()) return;
+            setTodos((prev) => [{ id: genId('td'), projectId: selectedProjectId, title: newTodoTitle.trim(), stage: newTodoStage, items: [] }, ...prev]);
+            setNewTodoTitle('');
+            showToast('Checklist created!');
+          }}
+          className="bg-[#335DFF] text-white font-bold text-xs px-4 py-2 rounded-xl cursor-pointer"
+        >
+          + Create List
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {todos.map((td) => (
+          <div key={td.id} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-slate-900">{td.title}</h3>
+              <button onClick={() => setTodos((prev) => prev.filter((x) => x.id !== td.id))} className="text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={14} /></button>
+            </div>
+            <div className="space-y-1.5">
+              {(td.items || []).map((it) => (
+                <label key={it.id} className="flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={it.done}
+                    onChange={() =>
+                      setTodos((prev) =>
+                        prev.map((x) =>
+                          x.id === td.id ? { ...x, items: x.items.map((i) => (i.id === it.id ? { ...i, done: !i.done } : i)) } : x
+                        )
+                      )
+                    }
+                  />
+                  <span className={it.done ? 'line-through text-slate-400' : 'text-slate-800'}>{it.text}</span>
+                </label>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <input
+                value={todoItemDrafts[td.id] || ''}
+                onChange={(e) => setTodoItemDrafts((prev) => ({ ...prev, [td.id]: e.target.value }))}
+                placeholder="Add item..."
+                className="flex-1 px-2.5 py-1.5 text-xs border rounded-lg"
+              />
+              <button
+                onClick={() => {
+                  const text = (todoItemDrafts[td.id] || '').trim();
+                  if (!text) return;
+                  setTodos((prev) => prev.map((x) => (x.id === td.id ? { ...x, items: [...(x.items || []), { id: genId('ti'), text, done: false }] } : x)));
+                  setTodoItemDrafts((prev) => ({ ...prev, [td.id]: '' }));
+                }}
+                className="px-3 py-1.5 bg-slate-900 text-white text-xs font-bold rounded-lg cursor-pointer"
+              >
+                Add
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 
   // ============================================================================
-  // RENDER: BLUEPRINTS (FULL TOOLBAR: PEN / HIGHLIGHTER / ERASER / PINS / 500% ZOOM)
+  // RENDER: BLUEPRINTS (GOODNOTES-STYLE CASCADE PDF + 2-FINGER PINCH ZOOM)
   // ============================================================================
   const renderBlueprints = () => {
     const activeBp = blueprints.find((b) => b.id === selectedBpId) || blueprints[0] || null;
-    const bpPins = activeBp ? pins.filter((p) => p.bpId === activeBp.id && (p.page || 1) === bpPage) : [];
-    const pageKey = activeBp ? `${activeBp.id}__p${bpPage}` : '';
-    const pageStrokes = bpAnnotations[pageKey] || [];
+    const isPdf = activeBp?.url?.startsWith('data:application/pdf');
+    const pagesToRender = isPdf
+      ? pdfPages
+      : activeBp
+      ? [{ pageNum: 1, url: activeBp.url }]
+      : [];
 
     const handleUploadBlueprint = (file) => {
       if (!file) return;
@@ -2635,9 +1982,9 @@ export default function App() {
       reader.readAsDataURL(file);
     };
 
-    const getRelPoint = (e) => {
-      const rect = bpStageRef.current?.getBoundingClientRect();
-      if (!rect) return { x: 0, y: 0 };
+    const getRelPoint = (e, el) => {
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return { x: 0, y: 0 };
       const x = ((e.clientX - rect.left) / rect.width) * 1000;
       const y = ((e.clientY - rect.top) / rect.height) * 600;
       return {
@@ -2646,13 +1993,14 @@ export default function App() {
       };
     };
 
-    const handlePointerDown = (e) => {
+    const handlePagePointerDown = (e, pageNum) => {
       if (!activeBp) return;
       if (bpPencilOnly && e.pointerType === 'touch') return;
+      const pKey = `${activeBp.id}__p${pageNum}`;
       if (bpTool === 'pen' || bpTool === 'highlighter') {
         e.stopPropagation();
         e.currentTarget.setPointerCapture?.(e.pointerId);
-        const pt = getRelPoint(e);
+        const pt = getRelPoint(e, e.currentTarget);
         const strokeId = genId('stk');
         const newStroke = {
           id: strokeId,
@@ -2662,78 +2010,110 @@ export default function App() {
           opacity: bpTool === 'highlighter' ? bpHighlightOpacity : bpPenOpacity,
           points: [pt],
         };
-        bpDrawingRef.current = { active: true, strokeId };
+        bpDrawingRef.current = { active: true, strokeId, pageKey: pKey };
+        setBpPage(pageNum);
         setBpAnnotations((prev) => ({
           ...prev,
-          [pageKey]: [...(prev[pageKey] || []), newStroke],
+          [pKey]: [...(prev[pKey] || []), newStroke],
         }));
-        setBpRedoStack((prev) => ({ ...prev, [pageKey]: [] }));
+        setBpRedoStack((prev) => ({ ...prev, [pKey]: [] }));
       } else if (bpTool === 'eraser') {
         e.stopPropagation();
-        const pt = getRelPoint(e);
+        const pt = getRelPoint(e, e.currentTarget);
         const radius = bpEraserSize * 2;
         setBpAnnotations((prev) => ({
           ...prev,
-          [pageKey]: (prev[pageKey] || []).filter(
+          [pKey]: (prev[pKey] || []).filter(
             (s) => !s.points.some((p) => Math.hypot(p.x - pt.x, p.y - pt.y) < radius)
           ),
         }));
       }
     };
 
-    const handlePointerMove = (e) => {
+    const handlePagePointerMove = (e, pageNum) => {
       if (!activeBp || !bpDrawingRef.current.active) return;
       if (bpPencilOnly && e.pointerType === 'touch') return;
-      const pt = getRelPoint(e);
+      const pKey = `${activeBp.id}__p${pageNum}`;
+      if (bpDrawingRef.current.pageKey !== pKey) return;
+      const pt = getRelPoint(e, e.currentTarget);
       const { strokeId } = bpDrawingRef.current;
       setBpAnnotations((prev) => ({
         ...prev,
-        [pageKey]: (prev[pageKey] || []).map((s) =>
+        [pKey]: (prev[pKey] || []).map((s) =>
           s.id === strokeId ? { ...s, points: [...s.points, pt] } : s
         ),
       }));
     };
 
     const handlePointerUp = () => {
-      bpDrawingRef.current = { active: false, strokeId: null };
+      bpDrawingRef.current = { active: false, strokeId: null, pageKey: '' };
     };
 
+    // 2-Finger Pinch-to-Zoom (GoodNotes style)
+    const handleTouchStart = (e) => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        bpPinchRef.current = { active: true, startDist: Math.hypot(dx, dy), startZoom: bpZoom };
+      }
+    };
+
+    const handleTouchMove = (e) => {
+      if (bpPinchRef.current.active && e.touches.length === 2) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        if (bpPinchRef.current.startDist > 0) {
+          const nextZoom = Math.min(5, Math.max(0.5, bpPinchRef.current.startZoom * (dist / bpPinchRef.current.startDist)));
+          setBpZoom(Math.round(nextZoom * 100) / 100);
+        }
+      }
+    };
+
+    const handleTouchEnd = () => {
+      bpPinchRef.current.active = false;
+    };
+
+    const activePageKey = activeBp ? `${activeBp.id}__p${bpPage}` : '';
+
     const handleUndo = () => {
-      const list = bpAnnotations[pageKey] || [];
+      const list = bpAnnotations[activePageKey] || [];
       if (list.length === 0) return;
       const last = list[list.length - 1];
-      setBpAnnotations((prev) => ({ ...prev, [pageKey]: list.slice(0, -1) }));
-      setBpRedoStack((prev) => ({ ...prev, [pageKey]: [last, ...(prev[pageKey] || [])] }));
+      setBpAnnotations((prev) => ({ ...prev, [activePageKey]: list.slice(0, -1) }));
+      setBpRedoStack((prev) => ({ ...prev, [activePageKey]: [last, ...(prev[activePageKey] || [])] }));
     };
 
     const handleRedo = () => {
-      const redoList = bpRedoStack[pageKey] || [];
+      const redoList = bpRedoStack[activePageKey] || [];
       if (redoList.length === 0) return;
       const [first, ...rest] = redoList;
-      setBpAnnotations((prev) => ({ ...prev, [pageKey]: [...(prev[pageKey] || []), first] }));
-      setBpRedoStack((prev) => ({ ...prev, [pageKey]: rest }));
+      setBpAnnotations((prev) => ({ ...prev, [activePageKey]: [...(prev[activePageKey] || []), first] }));
+      setBpRedoStack((prev) => ({ ...prev, [activePageKey]: rest }));
     };
 
     const handleClearInk = () => {
-      setBpAnnotations((prev) => ({ ...prev, [pageKey]: [] }));
-      setBpRedoStack((prev) => ({ ...prev, [pageKey]: [] }));
-      showToast('Ink cleared!');
+      setBpAnnotations((prev) => ({ ...prev, [activePageKey]: [] }));
+      setBpRedoStack((prev) => ({ ...prev, [activePageKey]: [] }));
+      showToast(`Ink cleared on page ${bpPage}!`);
     };
 
-    const handleStageClick = (e) => {
+    const handlePageClick = (e, pageNum) => {
       if (!activeBp || bpTool !== 'pin') return;
       const rect = e.currentTarget.getBoundingClientRect();
       const x = ((e.clientX - rect.left) / rect.width) * 100;
       const y = ((e.clientY - rect.top) / rect.height) * 100;
+      const pagePinsCount = pins.filter((p) => p.bpId === activeBp.id && (p.page || 1) === pageNum).length;
       const newPin = {
         id: genId('pin'),
         projectId: selectedProjectId,
         bpId: activeBp.id,
-        page: bpPage,
+        page: pageNum,
         x: Math.max(0, Math.min(100, x)),
         y: Math.max(0, Math.min(100, y)),
         color: '#335DFF',
-        label: `Note #${bpPins.length + 1}`,
+        label: `Note #${pagePinsCount + 1}`,
         note: '',
         photos: [],
         files: [],
@@ -2742,8 +2122,9 @@ export default function App() {
         linkedToolIds: [],
       };
       setPins((prev) => [...prev, newPin]);
+      setBpPage(pageNum);
       setActivePinId(newPin.id);
-      showToast('Pin added!');
+      showToast(`Pin added on page ${pageNum}!`);
     };
 
     const activePin = pins.find((p) => p.id === activePinId) || null;
@@ -2895,96 +2276,99 @@ export default function App() {
                 );
               })}
             </div>
-            <label className="flex items-center gap-2 font-bold text-slate-600">
-              Size
-              <input
-                type="range"
-                min={bpTool === 'highlighter' ? 8 : 1}
-                max={bpTool === 'highlighter' ? 40 : 12}
-                value={bpTool === 'highlighter' ? bpHighlightWidth : bpStrokeWidth}
-                onChange={(e) =>
-                  bpTool === 'highlighter'
-                    ? setBpHighlightWidth(Number(e.target.value))
-                    : setBpStrokeWidth(Number(e.target.value))
-                }
-              />
-            </label>
           </div>
         )}
 
-        {/* Canvas Stage */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 overflow-auto max-h-[72vh]">
+        {/* Canvas Stage — GoodNotes Vertical Cascade + 2-Finger Pinch Zoom */}
+        <div
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          className="bg-slate-900 border border-slate-800 rounded-2xl p-4 overflow-auto max-h-[75vh] select-none"
+        >
+          {pdfLoading && pagesToRender.length === 0 && (
+            <div className="text-center text-slate-300 py-16 text-xs font-bold">
+              Rendering PDF pages in cascade...
+            </div>
+          )}
+
           {activeBp ? (
             <div
               ref={bpStageRef}
-              onClick={handleStageClick}
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerCancel={handlePointerUp}
-              className="relative inline-block origin-top-left"
-              style={{
-                width: `${bpZoom * 100}%`,
-                minWidth: '600px',
-                touchAction: bpTool === 'pen' || bpTool === 'highlighter' || bpTool === 'eraser' ? 'none' : 'auto',
-              }}
+              className="flex flex-col items-center gap-6 mx-auto origin-top"
+              style={{ width: `${Math.max(100, bpZoom * 100)}%` }}
             >
-              {activeBp.url?.startsWith('data:application/pdf') ? (
-                <iframe
-                  key={`${activeBp.id}-p${bpPage}`}
-                  src={`${activeBp.url}#page=${bpPage}&view=FitH`}
-                  title={`${activeBp.name} - Page ${bpPage}`}
-                  className="w-full h-[65vh] bg-white rounded-xl"
-                />
-              ) : (
-                <img src={activeBp.url} alt={activeBp.name} className="w-full h-auto rounded-xl select-none" draggable={false} />
-              )}
-
-              {/* SVG Annotation Layer */}
-              <svg
-                viewBox="0 0 1000 600"
-                preserveAspectRatio="none"
-                className="absolute inset-0 w-full h-full pointer-events-none"
-              >
-                {pageStrokes.map((s) => (
-                  <polyline
-                    key={s.id}
-                    fill="none"
-                    stroke={s.color}
-                    strokeWidth={s.width}
-                    strokeOpacity={s.opacity}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    points={s.points.map((p) => `${p.x},${p.y}`).join(' ')}
-                  />
-                ))}
-              </svg>
-
-              {/* Pins Layer */}
-              {bpPins.map((pin) => {
-                const hasTask = (pin.linkedTaskIds || []).length > 0;
-                const hasTool = (pin.linkedToolIds || []).length > 0;
-                const hasMat = (pin.linkedMaterialIds || []).length > 0;
-                const PinIcon = hasTask ? KanbanSquare : hasTool ? Wrench : hasMat ? Package : MapPin;
+              {pagesToRender.map((pg) => {
+                const pKey = `${activeBp.id}__p${pg.pageNum}`;
+                const pageStrokes = bpAnnotations[pKey] || [];
+                const pagePins = pins.filter((p) => p.bpId === activeBp.id && (p.page || 1) === pg.pageNum);
                 return (
                   <div
-                    key={pin.id}
-                    style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setActivePinId(pin.id);
+                    key={pKey}
+                    onClick={(e) => handlePageClick(e, pg.pageNum)}
+                    onPointerDown={(e) => handlePagePointerDown(e, pg.pageNum)}
+                    onPointerMove={(e) => handlePagePointerMove(e, pg.pageNum)}
+                    onPointerUp={handlePointerUp}
+                    onPointerCancel={handlePointerUp}
+                    className="relative w-full bg-white rounded-xl shadow-2xl overflow-hidden"
+                    style={{
+                      touchAction: bpTool === 'pen' || bpTool === 'highlighter' || bpTool === 'eraser' ? 'none' : 'pan-x pan-y',
                     }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 flex items-center gap-1 cursor-pointer"
                   >
-                    <div
-                      className="w-7 h-7 rounded-full border-2 border-white shadow-lg flex items-center justify-center text-white"
-                      style={{ backgroundColor: pin.color || '#335DFF' }}
-                    >
-                      <PinIcon size={14} />
-                    </div>
-                    <span className="bg-slate-900/90 text-white text-[10px] font-bold px-2 py-0.5 rounded-md shadow whitespace-nowrap">
-                      {pin.label}
+                    <span className="absolute top-2 right-2 z-20 bg-slate-900/75 text-white text-[10px] font-bold px-2 py-0.5 rounded-md pointer-events-none">
+                      Page {pg.pageNum} / {bpTotalPages}
                     </span>
+
+                    <img src={pg.url} alt={`${activeBp.name} - Page ${pg.pageNum}`} className="w-full h-auto block select-none pointer-events-none" draggable={false} />
+
+                    {/* SVG Annotation Layer per page */}
+                    <svg
+                      viewBox="0 0 1000 600"
+                      preserveAspectRatio="none"
+                      className="absolute inset-0 w-full h-full pointer-events-none"
+                    >
+                      {pageStrokes.map((s) => (
+                        <polyline
+                          key={s.id}
+                          fill="none"
+                          stroke={s.color}
+                          strokeWidth={s.width}
+                          strokeOpacity={s.opacity}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          points={s.points.map((p) => `${p.x},${p.y}`).join(' ')}
+                        />
+                      ))}
+                    </svg>
+
+                    {/* Pins Layer per page */}
+                    {pagePins.map((pin) => {
+                      const hasTask = (pin.linkedTaskIds || []).length > 0;
+                      const hasTool = (pin.linkedToolIds || []).length > 0;
+                      const hasMat = (pin.linkedMaterialIds || []).length > 0;
+                      const PinIcon = hasTask ? KanbanSquare : hasTool ? Wrench : hasMat ? Package : MapPin;
+                      return (
+                        <div
+                          key={pin.id}
+                          style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActivePinId(pin.id);
+                          }}
+                          className="absolute -translate-x-1/2 -translate-y-1/2 flex items-center gap-1 cursor-pointer z-10"
+                        >
+                          <div
+                            className="w-7 h-7 rounded-full border-2 border-white shadow-lg flex items-center justify-center text-white"
+                            style={{ backgroundColor: pin.color || '#335DFF' }}
+                          >
+                            <PinIcon size={14} />
+                          </div>
+                          <span className="bg-slate-900/90 text-white text-[10px] font-bold px-2 py-0.5 rounded-md shadow whitespace-nowrap">
+                            {pin.label}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })}
